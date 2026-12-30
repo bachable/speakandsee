@@ -2,13 +2,15 @@ import { createHash } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
 
+import languages from '../src/languages.json' with { type: 'json' }
+
 const models =
   'https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/'
 const runtime =
   'https://raw.githubusercontent.com/dkaraush/tinyasr/c2e03f26442ab2e4b9e14c3919a85eede2f86d84/web/'
 const files = [
   [runtime, 'tinyasr.wasm', 'feaf674f85b66ff80243397f3c10f103d5eef92ffae277490601ea45af2eb0e7'],
-  [models, 'en-ru-uk.tzf.gz', '5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53'],
+  ...Object.values(languages).map(({ file, sha256 }) => [models, file, sha256]),
   [
     models,
     'silero_vad.onnx.gz',

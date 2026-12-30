@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { Activity, ArrowRight, ChevronDown, Cpu } from 'lucide-react'
+import { languages, type Language } from './languages'
 import type { Session } from './recognition'
 
-export function Inspector({ session: s }: { session: Session }) {
+export function Inspector({ session: s, language }: { session: Session; language: Language }) {
+  const model = languages[language]
   const [expanded, toggle] = useState(false)
   const [tab, setTab] = useState('Prediction history')
   const box = useRef<HTMLElement>(null)
@@ -37,7 +39,7 @@ export function Inspector({ session: s }: { session: Session }) {
         <Activity size={20} className="activity" />
         <span>Model inspector</span>
         <span className="spec">
-          WebAssembly <i /> INT4 <i /> 31.9 MiB
+          WebAssembly <i /> INT4 <i /> {(model.bytes / 1048576).toFixed(1)} MiB
         </span>
         <ChevronDown className="arrow" size={18} />
       </button>
@@ -79,6 +81,7 @@ export function Inspector({ session: s }: { session: Session }) {
         {tab === 'Word timing' ? (
           <div
             className="timing scroll"
+            key={language}
             ref={timing}
             onScroll={(e) => {
               const el = e.currentTarget
@@ -89,7 +92,7 @@ export function Inspector({ session: s }: { session: Session }) {
               <p>Recognized words will appear here with their start and end times.</p>
             ) : (
               words.map((w, i) => (
-                <div key={i} className={i >= s.final.length ? 'tentative' : ''}>
+                <div lang={language} key={i} className={i >= s.final.length ? 'tentative' : ''}>
                   {w.text}
                   <small>
                     {w.start.toFixed(2)}–{w.end.toFixed(2)} s
@@ -99,7 +102,7 @@ export function Inspector({ session: s }: { session: Session }) {
             )}
           </div>
         ) : (
-          <div className="history scroll" key={tab}>
+          <div className="history scroll" key={language + tab}>
             {!rows.length ? (
               <p>
                 {tab === 'Revisions'
@@ -111,7 +114,7 @@ export function Inspector({ session: s }: { session: Session }) {
                 <div className="row" key={row.at + row.label + row.after + (s.rows.length - i)}>
                   <time>{row.at.toFixed(2)} s</time>
                   <b className={row.label}>{row.label}</b>
-                  <span>
+                  <span lang={row.label === 'Pause' ? 'en' : language}>
                     {row.label === 'Revision' && (
                       <>
                         <del>{row.before || '∅'}</del> <ArrowRight size={14} />{' '}
@@ -125,7 +128,7 @@ export function Inspector({ session: s }: { session: Session }) {
           </div>
         )}
         <div className="specs">
-          <Cpu size={15} /> English · 16 kHz mono · 40 ms frames · Beam width 4
+          <Cpu size={15} /> {model.name} · 16 kHz mono · 40 ms frames · Beam width 4
           {tab !== 'Word timing' && <span>Latest 200 events · Newest first</span>}
         </div>
       </div>

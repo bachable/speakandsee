@@ -4,6 +4,7 @@ export type Source = 'mic' | 'sample'
 
 export async function connect(
   source: Source,
+  sampleUrl: string,
   signal: AbortSignal,
   send: (data: Float32Array | 'end') => void,
   ended: () => void,
@@ -32,7 +33,7 @@ export async function connect(
       stream.getAudioTracks()[0].onended = ended
       input = ctx.createMediaStreamSource(stream)
     } else {
-      const file = await fetch('/sample.wav', { signal })
+      const file = await fetch(sampleUrl, { signal })
       if (!file.ok) throw Error('Could not load sample')
       player = ctx.createBufferSource()
       player.buffer = await ctx.decodeAudioData(await file.arrayBuffer())

@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import {
   ArrowUpRight,
   Check,
+  ChevronDown,
   Clock3,
   Copy,
   Download,
@@ -18,6 +19,7 @@ import {
   X,
 } from 'lucide-react'
 import { useDictation } from './useDictation'
+import { codes, languages, type Language } from './languages'
 import { phrase } from './recognition'
 import { Wave } from './Wave'
 import { Inspector } from './Inspector'
@@ -40,6 +42,7 @@ function App() {
       return false
     }
   })
+  const model = languages[d.language]
   const [notice, setNotice] = useState('')
   const transcript = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
@@ -51,7 +54,7 @@ function App() {
   const failed = d.state === 'failed',
     loading = d.state === 'loading'
   const status = loading
-    ? 'Loading model ' + d.progress + '%'
+    ? 'Loading ' + model.name + ' ' + d.progress + '%'
     : failed
       ? 'Model unavailable'
       : waiting
@@ -177,10 +180,27 @@ function App() {
           <section className="paper transcript">
             <div className="toolbar">
               <h2>Transcript</h2>
-              <span className="language">
+              <label className="language">
                 <Globe2 size={15} />
-                English
-              </span>
+                {model.name}
+                <ChevronDown size={14} />
+                <select
+                  aria-label="Spoken language"
+                  value={d.language}
+                  disabled={active || waiting || d.state === 'finishing'}
+                  onChange={(event) => {
+                    setNotice('')
+                    follow.current = true
+                    d.changeLanguage(event.target.value as Language)
+                  }}
+                >
+                  {codes.map((code) => (
+                    <option key={code} value={code}>
+                      {languages[code].name}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <span role="status" className="notice">
                 {notice}
               </span>
@@ -217,6 +237,7 @@ function App() {
               ref={transcript}
               role="region"
               aria-label="Transcription"
+              lang={count ? d.language : 'en'}
               tabIndex={0}
               onScroll={(e) => {
                 const el = e.currentTarget
@@ -263,10 +284,15 @@ function App() {
               </div>
             </div>
           </section>
-          <Inspector session={s} />
+          <Inspector session={s} language={d.language} />
           <footer>
             <LockKeyhole size={14} />
             Audio stays on your device
+            {d.language !== 'en' && (
+              <a href="/sample-credits.txt" target="_blank" rel="noreferrer">
+                Sample credits <ArrowUpRight size={13} />
+              </a>
+            )}
           </footer>
         </div>
       </main>

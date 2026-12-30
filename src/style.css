@@ -295,10 +295,45 @@ h2 {
 .language {
   font-size: 13px;
   gap: 6px;
+  position: relative;
+  margin-left: 10px;
+  padding: 7px 9px;
+  font-weight: 520;
+  border-radius: 8px;
+  background: var(--soft);
+  color: var(--ink);
+  white-space: nowrap;
+}
+.language select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+  font: inherit;
+}
+.language:has(select:enabled):hover {
+  color: var(--blue);
+}
+.language:has(select:focus-visible) {
+  outline: 3px solid #85a6ff;
+  outline-offset: 3px;
+}
+.language:has(select:disabled) {
   color: var(--muted);
-  margin-left: 12px;
+}
+.language select:disabled {
+  cursor: default;
+}
+footer a {
+  gap: 3px;
+  margin-left: 8px;
+  padding-left: 14px;
   border-left: 1px solid var(--line);
-  padding-left: 16px;
+}
+footer a:hover {
+  color: var(--blue);
 }
 .notice {
   color: var(--blue);
@@ -621,11 +656,32 @@ del,
     font-size: 12px;
   }
 }
+@media (max-width: 410px) {
+  .language {
+    padding: 6px;
+    gap: 3px;
+    margin-left: 6px;
+  }
+  .language svg:first-child {
+    display: none;
+  }
+  .toolbar .icon {
+    width: 29px;
+  }
+  footer {
+    font-size: 12px;
+    gap: 4px;
+  }
+  footer a {
+    margin-left: 3px;
+    padding-left: 7px;
+  }
+}
 @media (max-width: 370px) {
   .controls button {
     padding: 0 12px;
   }
-  .language svg,
+  .language svg:first-child,
   .metadata svg {
     display: none;
   }

@@ -1,13 +1,19 @@
 import { useEffect, useRef, useState } from 'react'
 import { connect, type Source } from './audio'
-import { empty, update, type Message } from './recognition'
+import { assetCache, languages, preferredLanguage, type Language } from './languages'
+import { empty, update, type Message, type Session } from './recognition'
 
 type State = 'loading' | 'ready' | 'pending' | 'active' | 'finishing' | 'failed'
 export function useDictation() {
   const [state, setState] = useState<State>('loading')
   const [progress, setProgress] = useState(0)
   const [source, setSource] = useState<Source>('mic')
-  const [session, setSession] = useState(empty)
+  const [language, setLanguage] = useState(preferredLanguage)
+  const [sessions, setSessions] = useState<Partial<Record<Language, Session>>>({})
+  const session = sessions[language] ?? empty()
+  function resetSession() {
+    setSessions((prev) => ({ ...prev, [language]: empty() }))
+  }
   const [error, setError] = useState('')
   const [version, setVersion] = useState(0)
   const engine = useRef<Worker | null>(null)
@@ -35,21 +41,34 @@ export function useDictation() {
     worker.onerror = (e) => fail(e.message)
     worker.onmessage = ({ data: m }: MessageEvent<Message>) => {
       if (m.type === 'progress') setProgress(m.percent)
-      if (m.type === 'ready') setState('ready')
+      if (m.type === 'ready') {
+        setState('ready')
+        try {
+          localStorage.setItem('language', language)
+        } catch {
+          /* private mode */
+        }
+      }
       if (m.type === 'error') fail(m.message)
       if (m.type === 'update') {
-        setSession((prev) => update(prev, m))
+        setSessions((prev) => ({ ...prev, [language]: update(prev[language] ?? empty(), m) }))
         if (m.done) {
           cancel()
           setState('ready')
         }
       }
     }
+    assetCache.then(() => {
+      if (engine.current === worker)
+        worker.postMessage({ type: 'load', language, refresh: version > 0 })
+    })
     return () => {
+      engine.current = null
+      worker.onmessage = worker.onerror = null
       cancel()
       worker.terminate()
     }
-  }, [version])
+  }, [version, language])
   function stop() {
     if (!stopInput.current) return
     setState('finishing')
@@ -67,6 +86,7 @@ export function useDictation() {
     try {
       const finish = await connect(
         kind,
+        languages[language].sample,
         control.signal,
         (chunk) => {
           if (control.signal.aborted) return
@@ -83,7 +103,7 @@ export function useDictation() {
       )
       if (control.signal.aborted) return
       stopInput.current = finish
-      setSession(empty())
+      resetSession()
       worker.postMessage('start')
       setState('active')
     } catch (e) {
@@ -101,6 +121,15 @@ export function useDictation() {
   }
   return {
     state,
+    language,
+    changeLanguage: (next: Language) => {
+      if (next === language || controller.current) return
+      setError('')
+      setState('loading')
+      setProgress(0)
+      setVersion(0)
+      setLanguage(next)
+    },
     progress,
     source,
     session,
@@ -109,8 +138,8 @@ export function useDictation() {
     begin,
     stop,
     clear: () => {
-      setSession(empty())
-      setError('')
+      resetSession()
+      if (state !== 'failed') setError('')
     },
     retry: () => {
       setError('')

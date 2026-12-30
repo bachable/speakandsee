@@ -1,4 +1,5 @@
 // Adapted from the Apache-2.0 TinyASR web demo. One model, one active session.
+import { assetCache, languages, type Language } from './languages'
 import type { Message, Recognition } from './recognition'
 type API = { memory: WebAssembly.Memory } & Record<
   `tinyasr_${string}`,
@@ -22,14 +23,14 @@ function allocate(data: Uint8Array) {
   return ptr
 }
 
-const assets = ['tinyasr.wasm', 'en-ru-uk.tzf.gz', 'silero_vad.onnx.gz']
-const cacheName = 'tinyasr-en-0b8ad96-c2e03f2'
+let language: Language
+const runtimeBytes = 885977 + 1936861 // WASM and compressed Silero detector
 let loaded = 0,
   percent = -1
-async function get(name: string) {
+async function get(name: string, refresh = false) {
   const url = '/engine/' + name
-  const cache = await openCache()
-  const hit = await cache?.match(url).catch(() => undefined)
+  const cache = await assetCache
+  const hit = refresh ? undefined : await cache?.match(url).catch(() => undefined)
   const response = hit ?? (await fetch(url))
   if (!response.ok || !response.body) throw Error('Cannot load ' + name)
   const reader = response.body.getReader()
@@ -39,7 +40,10 @@ async function get(name: string) {
     if (done) break
     parts.push(value)
     loaded += value.length
-    const next = Math.min(99, Math.floor((loaded * 100) / 36223773))
+    const next = Math.min(
+      99,
+      Math.floor((loaded * 100) / (runtimeBytes + languages[language].bytes)),
+    )
     if (next !== percent) {
       percent = next
       send({ type: 'progress', percent })
@@ -59,16 +63,9 @@ async function get(name: string) {
   if (!hit && cache) await cache.put(url, new Response(blob)).catch(() => {})
   return result
 }
-async function openCache() {
-  try {
-    return await caches.open(cacheName)
-  } catch {
-    return undefined
-  }
-}
-
-async function load() {
-  const [wasm, asr, vad] = await Promise.all(assets.map(get))
+async function load(refresh: boolean) {
+  const assets = ['tinyasr.wasm', languages[language].file, 'silero_vad.onnx.gz']
+  const [wasm, asr, vad] = await Promise.all(assets.map((name) => get(name, refresh)))
   const module = new WebAssembly.Module(wasm)
   api = new WebAssembly.Instance(module, { env: { now: () => performance.now() / 1000 } })
     .exports as API
@@ -83,11 +80,12 @@ async function load() {
   send({ type: 'ready' })
 }
 function start() {
-  const lang = allocate(new Uint8Array([101, 110, 0])),
+  const code = new TextEncoder().encode(language + '\0')
+  const lang = allocate(code),
     err = api.tinyasr_alloc(512)
   session = api.tinyasr_session_new(model, lang, api.tinyasr_clock(), 4, 0, err, 512)
   if (!session) throw Error(read(err) || 'Could not start dictation')
-  api.tinyasr_dealloc(lang, 3)
+  api.tinyasr_dealloc(lang, code.byteLength)
   api.tinyasr_dealloc(err, 512)
   samples = compute = 0
 }
@@ -110,19 +108,14 @@ function processChunk(chunk?: Float32Array) {
   if (events.length || !chunk || samples % 3200 === 0)
     send({ type: 'update', events, seconds: samples / 16000, compute, done: !chunk })
 }
-self.onmessage = ({ data }) => {
+self.onmessage = async ({ data }) => {
   try {
-    if (data === 'start') start()
+    if (data.type === 'load') {
+      language = data.language
+      await load(data.refresh)
+    } else if (data === 'start') start()
     else if (session) processChunk(data === 'stop' ? undefined : data)
   } catch (e) {
     send({ type: 'error', message: String(e) })
   }
 }
-load().catch(async (e) => {
-  try {
-    await caches.delete(cacheName)
-  } catch {
-    /* optional cache */
-  }
-  send({ type: 'error', message: String(e) })
-})
