@@ -1,22 +1,25 @@
-import { useEffect, useRef, useState } from 'react'
-import { Activity, ArrowRight, ChevronDown, Cpu } from 'lucide-react'
+import { useRef, useState } from 'react'
+import { ChartNoAxesColumn, ArrowRight, ChevronDown, Cpu } from 'lucide-react'
 import { languages, type Language } from './languages'
+import { WordTimeline } from './WordTimeline'
 import type { Session } from './recognition'
 
-export function Inspector({ session: s, language }: { session: Session; language: Language }) {
+const tabs = ['Word timing', 'Prediction history', 'Revisions'] as const
+
+export function Inspector({
+  session: s,
+  language,
+  live,
+}: {
+  session: Session
+  language: Language
+  live: boolean
+}) {
   const model = languages[language]
   const [expanded, toggle] = useState(false)
-  const [tab, setTab] = useState('Prediction history')
+  const [tab, setTab] = useState<(typeof tabs)[number]>(tabs[0])
   const box = useRef<HTMLElement>(null)
-  const timing = useRef<HTMLDivElement>(null)
-  const follow = useRef(true)
-  useEffect(() => {
-    const el = timing.current
-    if (!s.seconds) follow.current = true
-    if (el && follow.current && expanded) el.scrollTop = el.scrollHeight
-  }, [s.final, s.predicted, expanded, tab])
   const rows = s.rows.filter((row) => tab !== 'Revisions' || row.label === 'Revision')
-  const words = [...s.final, ...s.predicted]
   return (
     <section className="inspector paper" ref={box}>
       <button
@@ -36,7 +39,7 @@ export function Inspector({ session: s, language }: { session: Session; language
             )
         }}
       >
-        <Activity size={20} className="activity" />
+        <ChartNoAxesColumn size={21} className="activity" />
         <span>Model inspector</span>
         <span className="spec">
           WebAssembly <i /> INT4 <i /> {(model.bytes / 1048576).toFixed(1)} MiB
@@ -64,43 +67,15 @@ export function Inspector({ session: s, language }: { session: Session; language
             </div>
           ))}
         </div>
-        <div className="tabs">
-          {['Prediction history', 'Revisions', 'Word timing'].map((t) => (
-            <button
-              key={t}
-              aria-pressed={t === tab}
-              onClick={() => {
-                follow.current = true
-                setTab(t)
-              }}
-            >
+        <div className="tabs" style={{ '--tab': tabs.indexOf(tab) } as React.CSSProperties}>
+          {tabs.map((t) => (
+            <button key={t} aria-pressed={t === tab} onClick={() => setTab(t)}>
               {t}
             </button>
           ))}
         </div>
         {tab === 'Word timing' ? (
-          <div
-            className="timing scroll"
-            key={language}
-            ref={timing}
-            onScroll={(e) => {
-              const el = e.currentTarget
-              follow.current = el.scrollTop + el.clientHeight >= el.scrollHeight - 32
-            }}
-          >
-            {!words.length ? (
-              <p>Recognized words will appear here with their start and end times.</p>
-            ) : (
-              words.map((w, i) => (
-                <div lang={language} key={i} className={i >= s.final.length ? 'tentative' : ''}>
-                  {w.text}
-                  <small>
-                    {w.start.toFixed(2)}–{w.end.toFixed(2)} s
-                  </small>
-                </div>
-              ))
-            )}
-          </div>
+          expanded && <WordTimeline key={language} session={s} language={language} live={live} />
         ) : (
           <div className="history scroll" key={language + tab}>
             {!rows.length ? (

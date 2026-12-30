@@ -23,6 +23,7 @@ function allocate(data: Uint8Array) {
   return ptr
 }
 
+let levels: number[] = []
 let language: Language
 const runtimeBytes = 885977 + 1936861 // WASM and compressed Silero detector
 let loaded = 0,
@@ -90,6 +91,15 @@ function start() {
   samples = compute = 0
 }
 function processChunk(chunk?: Float32Array) {
+  if (chunk) {
+    // Keep one amplitude per 10 ms for the timeline, never the PCM.
+    for (let i = 0; i < chunk.length; i += 160) {
+      const end = Math.min(i + 160, chunk.length)
+      let power = 0
+      for (let j = i; j < end; j++) power += chunk[j] * chunk[j]
+      levels.push(Math.sqrt(power / (end - i)))
+    }
+  }
   const t = performance.now()
   let result: number
   if (chunk) {
@@ -105,8 +115,10 @@ function processChunk(chunk?: Float32Array) {
     api.tinyasr_session_free(session)
     session = 0
   }
-  if (events.length || !chunk || samples % 3200 === 0)
-    send({ type: 'update', events, seconds: samples / 16000, compute, done: !chunk })
+  if (events.length || !chunk || samples % 3200 === 0) {
+    send({ type: 'update', events, seconds: samples / 16000, compute, done: !chunk, levels })
+    levels = []
+  }
 }
 self.onmessage = async ({ data }) => {
   try {

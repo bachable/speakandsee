@@ -1,4 +1,4 @@
-# TinyASR live dictation
+# Speak and See (SnS)
 
 A desktop speech recognition showcase for English, Swedish, Vietnamese and French, built with React and TypeScript. It uses the [TinyASR WebAssembly engine](https://github.com/dkaraush/tinyasr) with the [TelegramMessenger/TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) language packs and Silero voice activity detection.
 
@@ -14,6 +14,12 @@ npm run dev
 Open the localhost URL printed by Vite. Use the language selector beside **Transcript** before starting. English is the default on first visit. Choose **Start dictation** for live input or **Play sample** to transcribe a recording in that language. Open **Model inspector** during or after either session.
 
 Stop the session before changing languages. Switching keeps the latest transcript and inspector history for each language in the current tab. Starting again replaces the selected language’s results. Reloading clears all transcripts.
+
+## Word timing
+
+Open **Model inspector** to see a single scrollable track with a time ruler, word labels and the audio level measured every 10 ms. The bar under each word marks its estimated duration. Short labels can extend into pauses for readability. Dashed outlines indicate predictions that may change.
+
+Select a word or drag across the ruler to inspect its start, end and duration. Use the zoom slider to separate short words. With the timeline focused, the arrow keys move one word at a time and Home and End go to the first and last word. While recording, scrolling back or selecting a word pauses automatic scrolling. Select **Live** to resume following the newest audio.
 
 ## How it works
 

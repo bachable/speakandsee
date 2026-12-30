@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client'
 import {
   ArrowUpRight,
   Check,
-  ChevronDown,
+  ChevronsUpDown,
   Clock3,
   Copy,
   Download,
@@ -23,8 +23,6 @@ import { codes, languages, type Language } from './languages'
 import { phrase } from './recognition'
 import { Wave } from './Wave'
 import { Inspector } from './Inspector'
-import '@fontsource-variable/inter'
-import '@fontsource-variable/manrope'
 import './style.css'
 
 function clock(seconds: number) {
@@ -37,7 +35,8 @@ function App() {
     s = d.session
   const [dark, setDark] = useState(() => {
     try {
-      return localStorage.getItem('theme') === 'dark'
+      const saved = localStorage.getItem('theme')
+      return saved ? saved === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches
     } catch {
       return false
     }
@@ -89,7 +88,7 @@ function App() {
   function download() {
     const a = document.createElement('a')
     a.href = URL.createObjectURL(new Blob([text + '\n'], { type: 'text/plain;charset=utf-8' }))
-    a.download = 'tinyasr-transcript.txt'
+    a.download = 'sns-transcript.txt'
     a.click()
     setTimeout(() => URL.revokeObjectURL(a.href), 1000)
   }
@@ -99,9 +98,11 @@ function App() {
         <div className="nav">
           <h1>
             <img src="/mark.svg" alt="" />
-            TinyASR
+            <span className="brand-name">Speak and See</span>
+            <abbr title="Speak and See" className="brand-short">
+              SnS
+            </abbr>
           </h1>
-          <span className="title">Live dictation</span>
           <span className={'status ' + d.state} role="status">
             <i />
             {status}
@@ -111,7 +112,7 @@ function App() {
             target="_blank"
             rel="noreferrer"
           >
-            View model <ArrowUpRight size={16} />
+            TinyASR <ArrowUpRight size={14} />
           </a>
           <button
             className="icon theme"
@@ -156,11 +157,11 @@ function App() {
           ) : (
             <>
               <button className="primary" disabled={!ready} onClick={() => d.begin('mic')}>
-                <Mic size={20} />
+                <Mic size={20} fill="currentColor" />
                 {loading ? 'Loading ' + d.progress + '%' : 'Start dictation'}
               </button>
               <button className="secondary" disabled={!ready} onClick={() => d.begin('sample')}>
-                <Play size={16} fill="currentColor" />
+                <Play size={15} fill="currentColor" />
                 Play sample
               </button>
             </>
@@ -183,7 +184,7 @@ function App() {
               <label className="language">
                 <Globe2 size={15} />
                 {model.name}
-                <ChevronDown size={14} />
+                <ChevronsUpDown size={14} />
                 <select
                   aria-label="Spoken language"
                   value={d.language}
@@ -204,24 +205,26 @@ function App() {
               <span role="status" className="notice">
                 {notice}
               </span>
-              <button
-                className="icon"
-                title="Copy transcript"
-                aria-label="Copy transcript"
-                disabled={!count}
-                onClick={copy}
-              >
-                {notice === 'Copied' ? <Check /> : <Copy />}
-              </button>
-              <button
-                className="icon"
-                title="Download text"
-                aria-label="Download text"
-                disabled={!count}
-                onClick={download}
-              >
-                <Download />
-              </button>
+              <div className="actions">
+                <button
+                  className="icon"
+                  title="Copy transcript"
+                  aria-label="Copy transcript"
+                  disabled={!count}
+                  onClick={copy}
+                >
+                  {notice === 'Copied' ? <Check /> : <Copy />}
+                </button>
+                <button
+                  className="icon"
+                  title="Download text"
+                  aria-label="Download text"
+                  disabled={!count}
+                  onClick={download}
+                >
+                  <Download />
+                </button>
+              </div>
               <button
                 className="icon clear"
                 title="Clear transcript"
@@ -284,7 +287,7 @@ function App() {
               </div>
             </div>
           </section>
-          <Inspector session={s} language={d.language} />
+          <Inspector session={s} language={d.language} live={active || d.state === 'finishing'} />
           <footer>
             <LockKeyhole size={14} />
             Audio stays on your device

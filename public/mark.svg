@@ -1,1 +1,19 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36"><g stroke="#365eff" stroke-width="4" stroke-linecap="round"><path d="M3 16v5m6-11v16m6-22v28m6-19v12m6-17v19m6-12v6"/></g></svg>
+<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="glass" x2=".8" y2="1">
+      <stop stop-color="#50efff"/><stop offset=".45" stop-color="#117fff"/><stop offset=".8" stop-color="#5655fa"/><stop offset="1" stop-color="#c578ff"/>
+    </linearGradient>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop stop-color="#fff" stop-opacity=".85"/><stop offset=".6" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#fff" stop-opacity=".5"/>
+    </linearGradient>
+    <path id="tile" d="M32 1C6 1 1 6 1 32s5 31 31 31 31-5 31-31S58 1 32 1Z"/>
+    <clipPath id="shape"><use href="#tile"/></clipPath>
+  </defs>
+  <use href="#tile" fill="url(#glass)"/>
+  <g clip-path="url(#shape)">
+    <path d="M-4 0h80v18C50 4 25 51-4 29Z" fill="url(#rim)" opacity=".55"/>
+    <path d="M-4 62Q20 78 68 21v51H-4Z" fill="url(#rim)" opacity=".4"/>
+  </g>
+  <use href="#tile" stroke="url(#rim)" stroke-width="2" fill="none"/>
+  <path d="M12 30v5m8-13v20m8-28v36m8-25v14m8-20v26m8-16v6" stroke="#fff" stroke-width="4.3" stroke-linecap="round"/>
+</svg>

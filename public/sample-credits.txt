@@ -1,4 +1,4 @@
-TinyASR speech samples
+Speak and See (SnS) speech samples
 
 The Swedish, Vietnamese and French recordings are from Google's FLEURS
 dataset, distributed under Creative Commons Attribution 4.0 International.

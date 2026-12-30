@@ -47,7 +47,7 @@ try {
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), content)
   const download = page.waitForEvent('download')
   await click('Download text')
-  assert.equal((await download).suggestedFilename(), 'tinyasr-transcript.txt')
+  assert.equal((await download).suggestedFilename(), 'sns-transcript.txt')
   await context.setOffline(false)
   await click('Play sample')
   await wait('Playing sample')

@@ -4,7 +4,7 @@ import { empty, update, phrase, type Recognition } from '../src/recognition.ts'
 const words = (s: string) => s.split(' ').map((text) => ({ text, start: 0, end: 1 }))
 const partial = (s: string): Recognition => ({ type: 'partial', open: [], tail: words(s) })
 const run = (...events: Recognition[]) =>
-  update(empty(), { seconds: 1, compute: 3, events, done: false })
+  update(empty(), { seconds: 1, compute: 3, events, levels: [], done: false })
 
 test('appending, duplicate predictions and unchanged commits are not revisions', () => {
   const s = run(partial('The'), partial('The station'), partial('The station'), {
@@ -38,4 +38,31 @@ test('event log stays bounded without dropping totals', () => {
   assert.equal(s.rows.length, 200)
   assert.equal(s.predictions, 400)
   assert.equal(s.revisions, 399)
+})
+
+test('audio levels remain in capture order across predictions and finalization', () => {
+  const first = update(empty(), {
+    seconds: 0.02,
+    compute: 1,
+    levels: [0.1, 0.2],
+    events: [],
+    done: false,
+  })
+  const next = update(first, {
+    seconds: 0.04,
+    compute: 2,
+    levels: [0.3, 0.4],
+    events: [partial('Hi')],
+    done: false,
+  })
+  const final = update(next, {
+    seconds: 0.04,
+    compute: 3,
+    levels: [],
+    events: [{ type: 'commit', words: words('Hi.') }],
+    done: true,
+  })
+  assert.deepEqual(first.levels, [0.1, 0.2])
+  assert.deepEqual(final.levels, [0.1, 0.2, 0.3, 0.4])
+  assert.deepEqual(empty().levels, [])
 })

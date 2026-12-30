@@ -48,7 +48,8 @@ try {
     assert.ok(
       (await page.locator('.spec').innerText()).includes((model.bytes / 1048576).toFixed(1)),
     )
-    assert.equal(await history.locator('.row').count(), 0)
+    assert.equal(await page.locator('.word-clip').count(), 0)
+    assert.equal(await page.locator('.levels path').getAttribute('d'), '')
     await page.getByRole('button', { name: 'Play sample' }).click()
     await page.locator('.status.active').waitFor({ timeout: 5000 })
     assert(await select.isDisabled())
@@ -58,7 +59,11 @@ try {
     console.log(platform, code, result)
     assert.match(result, expected)
     assert.equal(await transcript.getAttribute('lang'), code)
+    assert.ok(await page.locator('.word-clip').count())
+    assert.equal(await page.locator('.word-clip').first().getAttribute('lang'), code)
+    await page.getByRole('button', { name: 'Prediction history' }).click()
     assert.ok(await history.locator('.Final').count())
+    await page.getByRole('button', { name: 'Word timing' }).click()
     snapshots[code] = result
     await page.screenshot({
       path: 'test-results/' + platform + '-' + code + '.png',

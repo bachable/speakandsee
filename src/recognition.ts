@@ -5,6 +5,7 @@ export type Recognition =
   | { type: 'eou'; at: number; p: number }
 export type Update = {
   events: Recognition[]
+  levels: number[]
   seconds: number
   compute: number
   done: boolean
@@ -22,6 +23,7 @@ type Row = {
   after: string
 }
 export const empty = () => ({
+  levels: [] as number[],
   final: [] as Word[],
   predicted: [] as Word[],
   rows: [] as Row[],
@@ -57,6 +59,7 @@ export function update(prev: Session, m: Update): Session {
   function log(label: Row['label'], before: string, after: string) {
     s.rows = [{ label, at: m.seconds, before, after }, ...s.rows.slice(0, 199)]
   }
+  if (m.levels.length) s.levels = prev.levels.concat(m.levels)
   for (const event of m.events) {
     if (event.type === 'eou') {
       log('Pause', '', Math.round(event.p * 100) + '% end-of-turn probability')
