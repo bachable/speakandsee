@@ -1,6 +1,7 @@
 import { chromium } from 'playwright'
 import { createServer } from 'node:http'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { gzipSync } from 'node:zlib'
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import assert from 'node:assert/strict'
@@ -78,6 +79,17 @@ try {
       JSON.parse(readFileSync('docs/model-explorer-phase-1.json')).hashes,
     ))
       if (key !== '/worker.js') assert.equal(hashes[key], hash)
+    mkdirSync('public/explorer/details', { recursive: true })
+    for (const [key, encoded] of Object.entries(report.shards)) {
+      const data = Buffer.from(encoded, 'base64')
+      assert(data.length <= 1024 * 1024, key + ' exceeds shard budget')
+      const compressed = gzipSync(data)
+      writeFileSync('public/explorer/details/' + key + '.bin', compressed)
+      report.shards[key] = {
+        bytes: data.length,
+        hash: createHash('sha256').update(data).digest('hex'),
+      }
+    }
     for (const key of ['mel', 'attention']) {
       writeFileSync(
         'public/explorer/' + key + '.f32',

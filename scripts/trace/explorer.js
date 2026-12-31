@@ -15,6 +15,17 @@ async function sample() {
     vad = [],
     mel = [],
     attention = []
+  // Keep the large arrays out of the initial replay. A shard is a sequence
+  // of [tag, length, ...float32 values], retaining the engine record order.
+  const shards = {},
+    filters = [],
+    projection = [],
+    checks = []
+  let window, ids, head, context, classifier, hidden
+  function add(name, tag, row) {
+    const data = (shards[name] ??= [])
+    data.push(tag, row.length, ...row)
+  }
   const run = await traced(pcm, 1, clock, false, 1, (packet, batch) => {
     const at = Math.min(16, (packet + 1) / 25)
     for (let i = 0; i < batch.length;) {
@@ -71,6 +82,86 @@ async function sample() {
         case 21:
           attention.push(...row)
           break
+        case 22:
+          window = [...row]
+          break
+        case 23:
+          filters.push([...row])
+          break
+        case 24:
+          if (row[0] < 1600) add('chunk' + Math.floor(row[0] / 32), tag, row.subarray(1))
+          break
+        case 25:
+          if (chunks.length === 1) projection.push([...row])
+          break
+        case 26:
+        case 27:
+        case 28:
+        case 29:
+        case 39:
+          add('chunk' + (chunks.length - 1), tag, row)
+          break
+        case 30:
+        case 31:
+        case 32:
+        case 33:
+        case 34:
+        case 35:
+        case 36:
+        case 37:
+        case 40:
+        case 41:
+          add('pass' + (passes.length - 1), tag, row)
+          break
+        case 38:
+          ids ??= [...row]
+          if (row.some((v, j) => ids[j] !== v)) throw Error('Vocabulary changed')
+          break
+        case 42:
+          classifier = [...row]
+          break
+        case 43:
+          hidden = [...row]
+          break
+        case 44:
+          context = [...row]
+          break
+        case 45:
+          head = [...row]
+          break
+        case 46: {
+          const [from, to, quiet, finish, p] = row
+          const [n, logit, denominator, pooled, last, decoder, ...data] = head
+          if (!finish && quiet === 12) {
+            Object.assign(checks.at(-1), { action: 'recheck', resolved: to / 16000 })
+          }
+          checks.push({
+            from: from / 16000,
+            at: to / 16000,
+            quiet,
+            finish: !!finish,
+            p,
+            hidden,
+            rows: context[0],
+            history: context.slice(1),
+            logit,
+            denominator,
+            pooled,
+            last,
+            decoder,
+            scores: data.slice(0, n),
+            exps: data.slice(n, 2 * n),
+            values: data.slice(2 * n),
+          })
+          head = context = hidden = undefined
+          break
+        }
+        case 47:
+          Object.assign(checks.at(-1), {
+            action: row[1] ? 'end' : 'resume',
+            resolved: row[0] / 16000,
+          })
+          break
         default:
           throw Error('Unexpected record ' + tag)
       }
@@ -102,15 +193,49 @@ async function sample() {
     return piece
   })
   if (offset !== model.length) throw Error('Bad vocabulary bounds')
-  const vocab = {}
-  for (const p of passes)
-    for (const t of p.tokens) {
-      if (t.logp === undefined || !t.choices.some(([id, jump]) => id === t.id && jump === t.jump))
-        throw Error('Missing token')
-      for (const [id] of t.choices) vocab[id] = pieces[id]
-    }
-  for (const chunk of chunks) for (const [id] of chunk.tokens) vocab[id] = pieces[id]
-  return { events, passes, chunks, vad, vocab, mel, attention }
+  const vocab = Object.fromEntries(ids.map((id) => [id, pieces[id]]))
+  const turns = events.filter((e) => e.type === 'eou')
+  if (
+    checks.length !== turns.length ||
+    checks.some(
+      (c, i) =>
+        c.at !== turns[i].at ||
+        Math.abs(c.p - turns[i].p) > 0.00051 ||
+        !c.action ||
+        c.hidden?.length !== 387,
+    ) ||
+    classifier?.length !== 196 ||
+    projection.length !== 32 ||
+    filters.length !== 80 ||
+    ids.length !== 1056 ||
+    passes.some((p) =>
+      p.tokens.some(
+        (t) =>
+          t.logp === undefined || !t.choices.some(([id, jump]) => id === t.id && jump === t.jump),
+      ),
+    )
+  )
+    throw Error('Incomplete numerical trace')
+  for (const [name, data] of Object.entries(shards)) {
+    if (!data.every(Number.isFinite)) throw Error('Nonfinite ' + name)
+    shards[name] = new Uint8Array(new Float32Array(data).buffer).toBase64()
+  }
+  return {
+    events,
+    passes,
+    chunks,
+    vad,
+    vocab,
+    mel,
+    attention,
+    checks,
+    window,
+    filters,
+    projection,
+    classifier,
+    ids,
+    shards,
+  }
 }
 
 onmessage = () =>

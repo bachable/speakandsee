@@ -1,0 +1,439 @@
+diff --git a/src/fbank.rs b/src/fbank.rs
+index fecc45d..17a36b9 100644
+--- a/src/fbank.rs
++++ b/src/fbank.rs
+@@ -128,9 +128,14 @@ impl Fbank {
+             let e: f32 = m.w.iter().zip(&pow[m.first..]).map(|(a, b)| a * b).sum();
+             *o = e.max(f32::EPSILON).ln();
+         }
+-        if crate::trace::STREAM.get() && i % 32 == 16 && crate::trace::selected(i / 32) {
+-            let m = &self.mel[40];
+-            crate::trace::record(10, &[&[i as f32, 40., m.first as f32, out[40]], &pow, &m.w]);
++        if crate::trace::STREAM.get() {
++            if i == 0 {
++                crate::trace::record(22, &[&self.window]);
++                for m in &self.mel {
++                    crate::trace::record(23, &[&[m.first as f32], &m.w]);
++                }
++            }
++            crate::trace::record(24, &[&[i as f32, mean], &pow]);
+         }
+     }
+
+diff --git a/src/kernels.rs b/src/kernels.rs
+index 5c41377..2ae2d51 100644
+--- a/src/kernels.rs
++++ b/src/kernels.rs
+@@ -1728,15 +1728,22 @@ impl Quant {
+             let rows = out.len() / n;
+             let act = if wide { pack_act16(&a[r0 / 2 * k..(r0 + rows) / 2 * k], rows / 2, k, g) } else { pack_act(&a[r0 * k..(r0 + rows) * k], rows, k, g) };
+             self.block(path, &act, p0, (p0 + mbp).min(pairs), m, 0, np, bias, out, r0, 0, n);
+-            // Query 8, channel 0 of the first packed projection. Read the actual paired SIMD operands.
+-            if crate::trace::PROJECT.get() && self.int4 && (m, n, k, g) == (16, 272, 192, 64)
+-                && (r0..r0 + rows).contains(&8) {
+-                let r = 8 - r0;
+-                let codes: Vec<_> = (0..k).map(|i| self.at(0, i).0 as f32).collect();
+-                let scales: Vec<_> = (0..3).map(|c| self.at(0, c * g).1).collect();
+-                let quant: Vec<_> = (0..k).map(|i| act.q[r / 2 * 2 * k + i / 8 * 16 + r % 2 * 8 + i % 8] as f32).collect();
+-                let act_scales: Vec<_> = (0..3).map(|c| act.s[(r / 2 * 3 + c) * 4 + r % 2 * 2]).collect();
+-                crate::trace::record(11, &[&[bias[0], out[r * n]], &a[8*k..9*k], &codes, &scales, &quant, &act_scales]);
++            // The first query head and the final turn classifier both use 192 inputs.
++            let turn = (m, n) == (1, 1);
++            if crate::trace::PROJECT.get() && self.int4 && (k, g) == (192, 64)
++                && (turn || (m, n) == (16, 272)) {
++                if r0 == 0 {
++                    for j in 0..n.min(32) {
++                        let codes: Vec<_> = (0..k).map(|i| self.at(j, i).0 as f32).collect();
++                        let scales: Vec<_> = (0..3).map(|c| self.at(j, c * g).1).collect();
++                        crate::trace::record(if turn { 42 } else { 25 }, &[&[bias[j]], &scales, &codes]);
++                    }
++                }
++                for r in 0..rows {
++                    let quant: Vec<_> = (0..k).map(|i| act.q[r / 2 * 2 * k + i / 8 * 16 + r % 2 * 8 + i % 8] as f32).collect();
++                    let scales: Vec<_> = (0..3).map(|c| act.s[(r / 2 * 3 + c) * 4 + r % 2 * 2]).collect();
++                    crate::trace::record(if turn { 43 } else { 26 }, &[&scales, &a[(r0+r)*k..(r0+r+1)*k], &quant]);
++                }
+             }
+             crate::pool::give_i8(act.q);
+             crate::pool::give(act.s);
+diff --git a/src/model.rs b/src/model.rs
+index 7abb350..c557f87 100644
+--- a/src/model.rs
++++ b/src/model.rs
+@@ -597,7 +597,8 @@ impl AttnWeights {
+     fn apply(&self, x: &[f32], t: usize, keys: Option<&mut Vec<f32>>, left: usize, masked: &[bool], pe: &[f32]) -> Vec<f32> {
+         let (h, qd, pd) = (self.heads, self.qd, self.pd);
+         let inspect = crate::trace::FIRST_LAYER.replace(false) && t == 16 && left == 128 && qd == 32 && pd == 4;
+-        crate::trace::PROJECT.set(false);
++        crate::trace::PROJECT.set(inspect);
++        crate::trace::VALUE.set(inspect);
+         let y = self.in_proj.apply(x, t);
+         let w = y.len() / t;
+         crate::trace::PROJECT.set(false);
+@@ -611,6 +612,12 @@ impl AttnWeights {
+         // projected encodings of relative positions -(left + t - 1) ..= t - 1
+         let np = left + 2 * t - 1;
+         let p = self.pos.apply(pe, np);
++        if inspect {
++            let keys: Vec<_> = k.chunks_exact(qdim).flat_map(|r| r[..qd].iter().copied()).collect();
++            let pos: Vec<_> = p.chunks_exact(h * pd).flat_map(|r| r[..pd].iter().copied()).collect();
++            let mask: Vec<_> = masked.iter().map(|&v| v as u8 as f32).collect();
++            crate::trace::record(27, &[&mask, &keys, &pos]);
++        }
+         let mut out = zeros(h * t * tk);
+         // heads: one task each
+         crate::par::chunks_mut(&mut out, t * tk, h * t * tk * (qd + pd), |hh, out| {
+@@ -641,6 +648,10 @@ impl AttnWeights {
+                         *r = -1000.0;
+                     }
+                 }
++                if inspect && hh == 0 {
++                    crate::trace::record(28, &[&qh[i * qd..(i + 1) * qd],
++                        &y[i * w + 2 * qdim..i * w + 2 * qdim + pd], row]);
++                }
+                 crate::kernels::softmax_inplace(row);
+                 if inspect && hh == 0 { crate::trace::record(21, &[row]); }
+             }
+@@ -739,6 +750,10 @@ impl SelfAttn {
+         let v = cat_cache(cache, self.inp.apply(x, t));
+         let d = self.inp.n() / self.heads;
+         let o = weighted(wts, self.heads, t, tk, &v, d);
++        if crate::trace::VALUE.replace(false) {
++            let head = |x: &[f32]| x.chunks_exact(d * self.heads).flat_map(|r| r[..d].iter().copied()).collect::<Vec<_>>();
++            crate::trace::record(29, &[&[d as f32], &head(&v), &head(&o)]);
++        }
+         let k = o.len() / t;
+         add_rows(x, t, t * k * self.out.n(), |_, r0, r| self.out.apply(&o[r0 * k..(r0 + r) * k], r));
+         give(v);
+@@ -901,6 +916,8 @@ struct Layer {
+
+ impl Layer {
+     fn forward(&self, x: &mut Vec<f32>, t: usize, st: Option<&mut LayerState>, left: usize, masked: &[bool], pe: &[f32]) {
++        let probe = |x: &[f32]| crate::trace::column(32, x, x.len() / t);
++        probe(x);
+         let orig = copy(x);
+         let tk = left + t;
+         let (mut key, mut nl, mut v1, mut v2, mut c1, mut c2) = (None, None, None, None, None, None);
+@@ -914,20 +931,30 @@ impl Layer {
+         }
+         let w = self.attn.apply(x, t, key, left, masked, pe);
+         self.ff1.add_to(x, t);
++        probe(x);
+         self.nonlin.add_to(x, t, &w, tk, nl);
++        probe(x);
+         self.sa1.add_to(x, t, &w, tk, v1);
++        probe(x);
+         self.conv1.add_to(x, t, c1);
++        probe(x);
+         self.ff2.add_to(x, t);
++        probe(x);
+         let d = x.len() / t;
+         let rb = crate::par::block_rows(t, RB);
+         crate::par::chunks_mut(x, rb * d, 8 * t * d, |b, xo| bypass(&orig[b * rb * d..b * rb * d + xo.len()], xo, &self.bypass_mid));
++        probe(x);
+         self.sa2.add_to(x, t, &w, tk, v2);
++        probe(x);
+         self.conv2.add_to(x, t, c2);
++        probe(x);
+         self.ff3.add_to(x, t);
++        probe(x);
+         crate::par::chunks_mut(x, rb * d, 8 * t * d, |b, xo| {
+             self.norm.apply(xo);
+             bypass(&orig[b * rb * d..b * rb * d + xo.len()], xo, &self.bypass);
+         });
++        probe(x);
+         give(orig);
+         give(w);
+     }
+@@ -1071,6 +1098,7 @@ fn conv3c<const CIN: usize>(x: &[f32], t: usize, f: usize, lin: &Linear, st: usi
+         give(col);
+         give(yb);
+     });
++    crate::trace::column(30, &y[pad*fo*n..(pad+to)*fo*n], fo*n);
+     (y, to, fo)
+ }
+
+@@ -1212,7 +1240,12 @@ impl Head {
+         x.extend_from_slice(&dd);
+         let mut y = self.out0.apply(&x, 1);
+         gelu(&mut y);
+-        sigmoid(self.out2.apply(&y, 1)[0])
++        crate::trace::PROJECT.set(true);
++        let logit = self.out2.apply(&y, 1)[0];
++        crate::trace::PROJECT.set(false);
++        let values: Vec<_> = h.chunks_exact(hd).map(|r| r[0]).collect();
++        crate::trace::record(45, &[&[valid as f32, logit, z, x[0], x[hd], dd[0]], &sc, &wts, &values]);
++        sigmoid(logit)
+     }
+ }
+
+@@ -1311,7 +1344,9 @@ const TDT_MAX_SYM: usize = 5;
+ #[derive(Clone)]
+ pub struct Hyp {
+     // Follow the same representative history as toks when the beam merges paths.
+-    decisions: Vec<[f32; 14]>,
++    decisions: Vec<([f32; 14], alloc::sync::Arc<Vec<f32>>)>,
++    // One-based expansion ID within this search. Zero is the root.
++    edge: usize,
+     dec: Decoding,
+     logp: f32,
+     toks: Vec<Token>,
+@@ -1815,7 +1850,11 @@ impl Model {
+                 cd = st.dim;
+             }
+             let ls = states.as_deref_mut().map(|all| &mut all[s][..]);
++            if crate::trace::FULL.get() {
++                crate::trace::record(31, &[&[t as f32, st.dim as f32, st.ds as f32, st.layers.len() as f32, st.layers[0].attn.heads as f32]]);
++            }
+             st.forward(&mut cur, t, ls, left, masked, self.pos_dim);
++            crate::trace::column(33, &cur, st.dim);
+             outs.push(copy(&cur));
+         }
+         // full-dim output: the last stack, then the extra channels of earlier, wider stacks
+@@ -1839,6 +1878,7 @@ impl Model {
+             }
+         }
+         let r = downsample(&full, t, od, &self.out_down);
++        if crate::trace::FULL.get() { crate::trace::record(34, &[&self.out_down]); }
+         give(full);
+         give(cur);
+         outs.into_iter().for_each(give);
+@@ -1858,11 +1898,13 @@ impl Model {
+             // with ConvNeXt's 3 rows of zero context on each side
+             let (rows, tc) = emb.convs(feats, t, 3);
+             let x = emb.convnext(&rows, tc + 6);
++            crate::trace::column(30, &x, x.len() / tc);
+             drop(rows);
+             (emb.finish(&x, tc), tc)
+         };
+         let lv = &self.lang_vec[lang];
+         e.chunks_exact_mut(lv.len()).for_each(|r| add(r, lv));
++        crate::trace::column(30, &e, e.len() / tc);
+         self.encode(e, tc, None, &[])
+     }
+
+@@ -2238,12 +2280,9 @@ impl Model {
+         let push = |list: &mut Vec<Hyp>, hy: Hyp| {
+             if let Some(o) = list.iter_mut().find(|o| same(o, &hy)) {
+                 let (a, b) = (o.logp.max(hy.logp), o.logp.min(hy.logp));
++                let prior_score = o.logp;
+                 o.logp = a + (1.0 + exp(b - a)).ln();
+-                if !hy.toks.is_empty() && crate::trace::first(4) {
+-                    let prior: Vec<_> = o.toks.iter().map(|t| t.id as f32).collect();
+-                    let incoming: Vec<_> = hy.toks.iter().map(|t| t.id as f32).collect();
+-                    crate::trace::record(16, &[&[a, b, o.logp], &prior, &incoming]);
+-                }
++                crate::trace::record(36, &[&[o.edge as f32, hy.edge as f32, prior_score, hy.logp, o.logp]]);
+             } else {
+                 list.push(hy);
+             }
+@@ -2258,6 +2297,7 @@ impl Model {
+         let mut pend: Vec<u32> = Vec::with_capacity(beam);
+         let mut top: Vec<(f32, usize)> = Vec::with_capacity(beam + 1);
+         let mut cand: Vec<(f32, usize, usize)> = Vec::with_capacity(beam + 1);
++        let mut edge = 0;
+         buckets[0] = self.start_beam(lang);
+         for i in 0..t {
+             let mut cur = core::mem::take(&mut buckets[i]);
+@@ -2275,9 +2315,9 @@ impl Model {
+                     }
+                     cur.swap(j, best);
+                 }
+-                if cur.len() > keep && crate::trace::first(8) {
+-                    let scores: Vec<_> = cur.iter().map(|h| h.logp).collect();
+-                    crate::trace::record(17, &[&[keep as f32], &scores]);
++                if cur.len() > keep {
++                    let scores: Vec<_> = cur.iter().flat_map(|h| [h.edge as f32, h.logp]).collect();
++                    crate::trace::record(37, &[&[i as f32, _round as f32, keep as f32], &scores]);
+                 }
+                 cur.truncate(keep);
+                 {  // decoder step for the survivors only, as one batch
+@@ -2329,16 +2369,21 @@ impl Model {
+                             }
+                         }
+                     }
+-                    if cand.first().is_some_and(|c| ids[c.1] != 0) && crate::trace::first(2) {
+-                        let map: Vec<_> = ids.iter().map(|&v| v as f32).collect();
+-                        let kept: Vec<_> = cand.iter().flat_map(|&(s, k, d)| [ids[k] as f32, d as f32, s]).collect();
+-                        crate::trace::record(15, &[&[i as f32, _round as f32, hi as f32, hy.logp, vn as f32],
+-                            &map, &lgall[hi * vn..(hi + 1) * vn], &ldall[hi * dn..(hi + 1) * dn], &kept]);
+-                    }
++                    // Share logits across the children of one expansion.
++                    let jd = self.joiner.enc.n();
++                    let joint = alloc::sync::Arc::new([
++                        &[hy.logp, _round as f32, hi as f32][..],
++                        &ep[i*jd..i*jd+8], &hy.dec.out[..8], &hrows[hi*jd..hi*jd+8],
++                        &ldall[hi*dn..(hi+1)*dn], &lgall[hi*vn..(hi+1)*vn],
++                    ].concat());
+                     for &(score, k, d) in &cand {
+                         let id = ids[k];
+                         let mut nh = hy.clone();
+                         nh.logp = score;
++                        edge += 1;
++                        nh.edge = edge;
++                        crate::trace::record(40, &[&[hy.edge as f32, i as f32, _round as f32, id as f32,
++                            d as f32, lt[k], ld[d], score]]);
+                         if id != 0 {
+                             if let Some(cg) = ctx {
+                                 nh.ctx = cg.step(nh.ctx, id).0;
+@@ -2351,7 +2396,7 @@ impl Model {
+                                 step[3 + 3*j] = jump as f32;
+                                 step[4 + 3*j] = logp;
+                             }
+-                            nh.decisions.push(step);
++                            nh.decisions.push((step, joint.clone()));
+                             nh.toks.push(Token { id, frame: i as u32, logp: lt[k] });
+                             nh.pending = true;
+                         }
+@@ -2381,8 +2426,11 @@ impl Model {
+             }
+         }
+         if let Some(h) = done.iter().max_by(|a, b| a.logp.total_cmp(&b.logp)) {
++            let finals: Vec<_> = done.iter().flat_map(|h| [h.edge as f32, h.logp]).collect();
++            crate::trace::record(41, &[&[h.edge as f32], &finals]);
+             crate::trace::record(18, &[&[t as f32, h.logp]]);
+-            for (tok, step) in h.toks.iter().zip(&h.decisions) {
++            for (tok, (step, joint)) in h.toks.iter().zip(&h.decisions) {
++                crate::trace::record(35, &[joint]);
+                 let start = tok.frame as usize * 512;
+                 crate::trace::record(19, &[&[tok.id as f32, tok.frame as f32], step, &enc[start..start+64]]);
+             }
+@@ -2391,7 +2439,7 @@ impl Model {
+     }
+
+     fn start_beam(&self, lang: usize) -> Vec<Hyp> {
+-        vec![Hyp { decisions: Vec::new(), dec: Decoding::new(self, lang), logp: 0.0, toks: Vec::new(), pending: false, ctx: 0 }]
++        vec![Hyp { decisions: Vec::new(), edge: 0, dec: Decoding::new(self, lang), logp: 0.0, toks: Vec::new(), pending: false, ctx: 0 }]
+     }
+
+     fn best(hyps: &[Hyp]) -> Vec<Token> {
+@@ -2417,6 +2465,7 @@ impl Model {
+             let best = argmax(&logit, 0);
+             let id = ids[best];
+             let mut d;
++            let decoder = dec.out[..8].to_vec();
+             if id == 0 {
+                 d = argmax(&dl, 1); // a blank always moves on
+                 dec.run = 0;
+@@ -2432,10 +2481,11 @@ impl Model {
+                     dec.run = 0;
+                 }
+             }
+-            if crate::trace::STREAM.get() && id != 0 && crate::trace::first(1) {
++            if crate::trace::STREAM.get() {
+                 let map: Vec<_> = ids.iter().map(|&v| v as f32).collect();
+-                crate::trace::record(14, &[&[(frame0 + i as u32) as f32, id as f32, d as f32,
+-                    toks.last().unwrap().logp, ids.len() as f32], &map, &logit, &dl]);
++                crate::trace::record(38, &[&map]);
++                crate::trace::record(39, &[&[(frame0 + i as u32) as f32, id as f32, d as f32],
++                    &e[..8], &decoder, &h[..8], &dl, &logit]);
+             }
+             i += d;
+         }
+@@ -2526,6 +2576,8 @@ impl Model {
+                 let p = l.proj.apply(&hs, 1);
+                 y.iter_mut().zip(&p).for_each(|(a, b)| *a += l.gate * b);
+             }
++            let history: Vec<_> = ids.iter().map(|&id| id as f32).collect();
++            crate::trace::record(44, &[&[te as f32], &history]);
+             h.prob(&last, n, &y)
+         });
+         (toks, p)
+diff --git a/src/session.rs b/src/session.rs
+index d1486a0..b4a71aa 100644
+--- a/src/session.rs
++++ b/src/session.rs
+@@ -367,7 +367,9 @@ impl<'m> Session<'m> {
+         // the search on this thread: other threads sleep through its small steps (fewer cycles, a few ms later);
+         // in low_cpu mode, mid-sentence live refreshes use greedy (beam 1), while sentence-end / finish use opt.beam
+         let beam = if self.opt.low_cpu && !final_pass { 1 } else { self.opt.beam };
++        crate::trace::FULL.set(true);
+         let tk = self.m.asr.full(&x, self.lang, beam, true, self.ctx_graph.as_ref());
++        crate::trace::FULL.set(false);
+         if crate::trace::live() {
+             for t in &tk {
+                 crate::trace::record(5, &[&[t.frame as f32, t.id as f32, t.logp]]);
+@@ -518,6 +520,7 @@ impl<'m> Session<'m> {
+         let mut turn = self.audio(from, self.pos).to_vec();
+         turn.resize(turn.len() + (PAD - self.quiet.min(PAD)) as usize * FR as usize, 0.0);
+         let Some(p) = self.m.eou(&turn, self.lang) else { return };
++        crate::trace::record(46, &[&[from as f32, self.pos as f32, self.quiet as f32, self.finished as u8 as f32, p]]);
+         self.ev.push(Event::Eou { at: self.pos as f32 / SR as f32, p });
+         if let Some(last) = self.open.last_mut() {
+             last.w = close(&last.w, p > 0.5, &self.m.asr.langs[self.lang]);
+@@ -552,7 +555,7 @@ impl<'m> Session<'m> {
+             let p = self.m.vad.chunk(&mut self.vst, &self.vbuf[..CHUNK]);
+             self.vbuf.drain(..CHUNK);
+             self.v_on = p > vad_on || (self.v_on && p > vad_off);
+-            crate::trace::record(1, &[&[p, self.v_on as u8 as f32]]);
++            crate::trace::record(1, &[&[p, self.v_on as u8 as f32, vad_on, vad_off]]);
+         }
+         let voiced = self.v_on;
+         // end of utterance: the end-of-turn head at 0.24 s of silence (it was trained on 0-0.5 s of silence after the
+@@ -560,6 +563,9 @@ impl<'m> Session<'m> {
+         // the re-decode hears the word's end (speech before that cancels it); a "no" is asked again at 0.48 s; or
+         // after 3 s of silence anyway (without the head: 1.6 s)
+         if voiced {
++            if self.unfinished || self.eou {
++                crate::trace::record(47, &[&[self.pos as f32, 0.]]);
++            }
+             self.spoke = true;
+             self.eou = false;
+             self.unfinished = false;
+@@ -571,6 +577,7 @@ impl<'m> Session<'m> {
+             if head && !self.opt.low_cpu && q == 6 {
+                 let from = self.aud0.max(self.turn0).max(self.pos - eou_win);
+                 if let Some(p) = self.m.eou(self.audio(from, self.pos), self.lang) {
++                    crate::trace::record(46, &[&[from as f32, self.pos as f32, self.quiet as f32, self.finished as u8 as f32, p]]);
+                     self.ev.push(Event::Eou { at: self.pos as f32 / SR as f32, p });
+                     if p > 0.5 {
+                         self.eou = true;
+@@ -594,6 +601,7 @@ impl<'m> Session<'m> {
+                             };
+                             self.gap += 3.0 * secs * SR as f64;
+                         }
++                        crate::trace::record(46, &[&[from as f32, self.pos as f32, self.quiet as f32, self.finished as u8 as f32, p]]);
+                         self.ev.push(Event::Eou { at: self.pos as f32 / SR as f32, p });
+                         end = p > 0.5;
+                         self.unfinished = !end;
+@@ -601,6 +609,7 @@ impl<'m> Session<'m> {
+                 }
+                 self.eou = false;
+                 if end {
++                    crate::trace::record(47, &[&[self.pos as f32, 1.]]);
+                     self.end_sentence();
+                 }
+             } else if q == if head { 75 } else { 40 } {
+diff --git a/src/trace.rs b/src/trace.rs
+index ca934f2..fb3fbb2 100644
+--- a/src/trace.rs
++++ b/src/trace.rs
+@@ -2,13 +2,15 @@
+ // One active session per instance. Records are [tag, payload length, ...f32 data].
+ use std::cell::{Cell, RefCell};
+
+-const LIMIT: usize = 65536; // 256 KiB between host drains
++const LIMIT: usize = 2 * 1024 * 1024; // offline exporter only, 8 MiB between host drains
+ thread_local! {
+     static DATA: RefCell<Vec<f32>> = const { RefCell::new(Vec::new()) };
+     static OVERFLOW: Cell<bool> = const { Cell::new(false) };
+     static MODE: Cell<u32> = const { Cell::new(0) };
+     static TARGET: Cell<usize> = const { Cell::new(0) };
+     static SEEN: Cell<u32> = const { Cell::new(0) };
++    pub static FULL: Cell<bool> = const { Cell::new(false) };
++    pub static VALUE: Cell<bool> = const { Cell::new(false) };
+     pub static STREAM: Cell<bool> = const { Cell::new(false) };
+     pub static FIRST_LAYER: Cell<bool> = const { Cell::new(false) };
+     pub static PROJECT: Cell<bool> = const { Cell::new(false) };
+@@ -68,3 +70,11 @@ pub fn record(tag: u8, parts: &[&[f32]]) {
+         }
+     });
+ }
++
++// Probe channel zero at each time step. Exclude second passes for the turn head.
++pub fn column(tag: u8, rows: &[f32], stride: usize) {
++    if FULL.get() {
++        let v: Vec<_> = rows.iter().step_by(stride).copied().collect();
++        record(tag, &[&v]);
++    }
++}

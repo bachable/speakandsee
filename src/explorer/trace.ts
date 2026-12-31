@@ -21,7 +21,32 @@ export type Recording = {
   passes: Pass[]
   events: (Recognition & { at: number })[]
   chunks: { at: number; tokens: [number, number, number][] }[]
-  vad: [number, number][]
+  vad: [number, number, number, number][]
+  shards: Record<string, { bytes: number; hash: string }>
+  filters: number[][]
+  window: number[]
+  projection: number[][]
+  classifier: number[]
+  ids: number[]
+  checks: {
+    from: number
+    at: number
+    quiet: number
+    p: number
+    rows: number
+    hidden: number[]
+    history: number[]
+    logit: number
+    denominator: number
+    pooled: number
+    last: number
+    decoder: number
+    scores: number[]
+    exps: number[]
+    values: number[]
+    action: 'end' | 'resume' | 'recheck'
+    resolved: number
+  }[]
   vocab: Record<number, string>
 }
 export type TracedWord = Word & { tokens: Token[]; pass: number }
@@ -78,6 +103,11 @@ export async function loadTrace(signal: AbortSignal): Promise<Trace> {
   )
   const data = indexTrace(JSON.parse(new TextDecoder().decode(json)))
   if (
+    !data.shards ||
+    data.classifier?.length !== 196 ||
+    data.checks?.length !== data.turns.length ||
+    data.projection?.length !== 32 ||
+    data.ids?.length !== 1056 ||
     wav.byteLength !== 512078 ||
     mel.byteLength < 1600 * 80 * 4 ||
     attention.byteLength !== data.chunks.length * 144 * 16 * 4
@@ -106,11 +136,7 @@ export function selection(
   const frame = token && pass?.map[token.frame]
   // Streaming instruments track the playhead during free playback. A pinned
   // token uses its original frame instead, independently of pass completion.
-  const focus = followTime
-    ? Math.floor(time * 100) / 100
-    : frame !== undefined
-      ? frame * 0.04
-      : (word?.start ?? time)
+  const focus = followTime ? time : frame !== undefined ? frame * 0.04 : (word?.start ?? time)
   const chunkIndex = clamp(Math.floor(focus / 0.32 + 1e-6), 49)
   const chunk = trace.chunks[chunkIndex]
   const vadIndex = clamp(Math.floor(focus / 0.032 + 1e-6), 499)

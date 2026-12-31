@@ -1,7 +1,20 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowRight, ChevronLeft, BookOpen, Play, RotateCcw, ChevronDown, X } from 'lucide-react'
+import {
+  ArrowRight,
+  ChevronLeft,
+  BookOpen,
+  Play,
+  RotateCcw,
+  ChevronDown,
+  X,
+  Expand,
+  Shrink,
+} from 'lucide-react'
 import { Preview, nodes, type Stage } from './Graph'
 import { seconds, span, type Selection } from './trace'
+import { Inspect, Range, Readout, fmt } from './Instruments'
+import { Attention, Feature, Encoder } from './Acoustics'
+import { Beam, Greedy, Turns, piece } from './Decoding'
 import { diff, phrase } from '../recognition'
 
 export const steps: [Stage, string, string][] = [
@@ -65,20 +78,35 @@ type Props = {
   choosePass: (i: number) => void
   pick: (i: number) => void
   play: (a: number, b: number) => void
+  seek: (time: number) => void
   restart: () => void
 }
 
-function Comparison({ s, choosePass, play }: Pick<Props, 's' | 'choosePass' | 'play'>) {
+type ComparisonProps = Pick<Props, 's' | 'choosePass' | 'play'> & {
+  pinned: number | undefined
+  pin: (i: number | undefined) => void
+}
+function Comparison({ s, choosePass, play, pinned, pin }: ComparisonProps) {
   const { trace, words, passIndex: i, pass } = s
-  const previous = trace.words[i - 1] ?? []
-  const before = trace.passes[i - 1]
-  const change = diff(previous, words)
-  const revised = !!change.before && !!change.after
-  const gap = before && pass ? Math.round((pass.at - before.at) * 1000) : 0
+  const ref = pinned ?? i - 1
+  const commit = trace.passes.findIndex(
+    (p, j) => j > i && p.final && pass?.map[0] === p.map[0] && trace.words[j].length,
+  )
+  const previous = trace.words[ref] ?? []
+  const before = trace.passes[ref]
+  const reverse = ref > i
+  const change = reverse ? diff(words, previous) : diff(previous, words)
+  const sameSentence = before && pass && before.map[0] === pass.map[0]
+  const revised = sameSentence && !!change.before && !!change.after
+  const gap = before && pass ? Math.round(Math.abs(pass.at - before.at) * 1000) : 0
   return (
     <>
       <p>
-        {revised ? (
+        {pinned === i && pass ? (
+          'Choose another pass to compare with this one.'
+        ) : before && pass && !sameSentence ? (
+          'These passes cover different sentences.'
+        ) : revised ? (
           <>
             After hearing <b>{gap} ms</b> more audio, TinyASR changed its prediction.
           </>
@@ -95,14 +123,15 @@ function Comparison({ s, choosePass, play }: Pick<Props, 's' | 'choosePass' | 'p
         )}
       </p>
       <div className="comparison">
-        {[i - 1, i]
+        {[...new Set([ref, i])]
+          .sort((a, b) => a - b)
           .filter((n) => n >= 0)
           .map((n) => {
             const current = n === i,
               p = trace.passes[n],
               list = trace.words[n]
-            const changed = current ? change.after : change.before
-            const part = changed || phrase(list.slice(-4))
+            const changed = n === Math.max(i, ref) ? change.after : change.before
+            const part = (sameSentence && changed) || phrase(list.slice(-4))
             return (
               <button key={n} onClick={() => choosePass(n)} aria-pressed={current}>
                 <small>
@@ -110,17 +139,68 @@ function Comparison({ s, choosePass, play }: Pick<Props, 's' | 'choosePass' | 'p
                   <time>{seconds(p.at)}</time>
                 </small>
                 <strong>
-                  {part ? revised && !current ? <del>{part}</del> : part : 'No words'}
+                  {part ? revised && n === Math.min(i, ref) ? <del>{part}</del> : part : 'No words'}
                 </strong>
               </button>
             )
           })}
       </div>
-      {gap > 0 && (
-        <button className="listen" onClick={() => play(before.at, pass!.at)}>
+      {pass && gap > 0 && (
+        <button
+          className="listen"
+          onClick={() => play(Math.min(before.at, pass.at), Math.max(before.at, pass.at))}
+        >
           <Play size={13} fill="currentColor" />
           Hear the extra {gap} ms
         </button>
+      )}
+      <div className="compare-controls">
+        <label>
+          Compare with {pinned === undefined ? 'previous pass' : 'pass ' + (pinned + 1)}{' '}
+          <ChevronDown size={14} />
+          <select
+            aria-label="Comparison pass"
+            value={pinned ?? -1}
+            onChange={(e) => pin(+e.target.value < 0 ? undefined : +e.target.value)}
+          >
+            <option value={-1}>Previous pass</option>
+            {trace.passes.map((p, j) => (
+              <option key={j} value={j}>
+                Pass {j + 1} · {seconds(p.at)}
+              </option>
+            ))}
+          </select>
+        </label>
+        {pass && (
+          <button className="trace-link" onClick={() => pin(pinned !== undefined ? undefined : i)}>
+            {pinned !== undefined ? 'Unpin' : 'Pin current'}
+          </button>
+        )}
+      </div>
+      {commit >= 0 && (
+        <button className="trace-link" onClick={() => choosePass(commit)}>
+          View commit at {seconds(trace.passes[commit].at)}
+        </button>
+      )}
+      {pass && before && ref !== i && (
+        <details>
+          <summary>Compare full predictions</summary>
+          {[ref, i].map((k) => (
+            <p key={k}>
+              <b>
+                Pass {k + 1} · {trace.passes[k].final ? 'Final' : 'Prediction'}
+              </b>
+              <br />
+              {phrase(trace.words[k]) || 'No words'}
+              <br />
+              {trace.passes[k].tokens.length} tokens · score {fmt(trace.passes[k].score)}
+            </p>
+          ))}
+          <p>
+            Each score belongs to its own audio and search. Scores across passes measure different
+            sequences.
+          </p>
+        </details>
       )}
     </>
   )
@@ -130,41 +210,38 @@ function Evidence({
   stage,
   choosePass,
   play,
-}: Pick<Props, 's' | 'stage' | 'choosePass' | 'play'>) {
-  const { trace, focus, word, token, pass, feature, chunk, chunkIndex, vadIndex, turn } = s
-  const commitIndex = trace.passes.findIndex(
-    (p, i) => i >= s.passIndex && p.final && trace.words[i].length > 0,
-  )
+  seek,
+  pinned,
+  pin,
+}: ComparisonProps & Pick<Props, 'stage' | 'seek'>) {
+  const { trace, focus, word, token, pass, feature, vadIndex } = s
   const [band, setBand] = useState(40)
-  const [query, setQuery] = useState(8)
   const [channel, setChannel] = useState(0)
   const [sample, setSample] = useState(0)
   const packet = Math.min(399, Math.floor(focus * 25 + 1e-6))
-  const attention = trace.attention.subarray(
-    (chunkIndex * 16 + query) * 144,
-    (chunkIndex * 16 + query + 1) * 144,
-  )
-  const peak = Math.max(...attention)
-  const [p, on] = trace.vad[vadIndex]
-  const control = (name: string, value: number, set: (n: number) => void, max: number) => (
-    <label className="value-picker">
-      {name} {value}
-      <input type="range" min="0" max={max} value={value} onChange={(e) => set(+e.target.value)} />
-    </label>
-  )
+  const [p, on, enter, leave] = trace.vad[vadIndex]
+  const wasOn = !!trace.vad[vadIndex - 1]?.[1]
+  const threshold = wasOn ? leave : enter
   switch (stage) {
     case 'text':
-      return <Comparison {...{ s, choosePass, play }} />
+      return <Comparison {...{ s, choosePass, play, pinned, pin }} />
     case 'audio':
       return (
         <>
           <b>
             Packet {packet} · {seconds(packet * 0.04)}
           </b>
-          {control('Sample', sample, setSample, 639)}
+          <Range label="Packet" value={packet} set={(i) => seek(i * 0.04)} max={399} />
+          <Range label="Sample" value={sample} set={setSample} max={639} />
           <p>
             PCM value {trace.pcm[packet * 640 + sample]} · normalized{' '}
             {(trace.pcm[packet * 640 + sample] / 32768).toFixed(6)}
+          </p>
+          <p>
+            Sample {packet * 640 + sample} falls in analysis frames{' '}
+            {Math.max(0, Math.floor((packet * 640 + sample - 280) / 160) + 1)}–
+            {Math.min(1599, Math.floor((packet * 640 + sample + 120) / 160))}. Divide signed PCM by
+            32,768 to normalize.
           </p>
           <button
             className="listen"
@@ -181,10 +258,20 @@ function Evidence({
           <b>
             {on ? 'Speech' : 'Quiet'} · {(p * 100).toFixed(2)}%
           </b>
+          <Range label="VAD window" max={499} value={vadIndex} set={(i) => seek(i * 0.032)} />
           <p>
-            Window {vadIndex} starts at {(vadIndex * 0.032).toFixed(3)} s. Speech starts above 50%
-            and continues above 35%.
+            Window {vadIndex} starts at {(vadIndex * 0.032).toFixed(3)} s. Speech starts above{' '}
+            {Math.round(enter * 100)}% and continues above {Math.round(leave * 100)}%.
           </p>
+          <Readout
+            rows={[
+              ['Previous state', wasOn ? 'Speech' : 'Quiet'],
+              ['Silero probability', fmt(p)],
+              ['Threshold', fmt(threshold)],
+              ['Probability > threshold', p > threshold ? 'Speech' : 'Quiet'],
+              ['Captured state', on ? 'Speech' : 'Quiet'],
+            ]}
+          />
         </>
       )
     case 'mel':
@@ -193,62 +280,23 @@ function Evidence({
           <b>
             Streaming frame {feature} · {seconds(feature * 0.01)}
           </b>
-          {control('Mel band', band, setBand, 79)}
-          <p>Log energy {trace.mel[feature * 80 + band].toFixed(6)}</p>
-          <details>
-            <summary>Feature calculation</summary>Each 400-sample window is centered, pre-emphasized
-            and tapered. A 512-point Fourier transform gives the power spectrum. The band value is
-            ln(max(Σ weight × power, ε)).
-          </details>
+          <Range label="Frame" max={1599} value={feature} set={(i) => seek(i * 0.01)} />
+          <Range label="Mel band" max={79} value={band} set={setBand} />
+          <div className="trace-result">
+            Captured log energy <b>{fmt(trace.mel[feature * 80 + band])}</b>
+          </div>
+          <Inspect s={s} stream>
+            {(slice) => <Feature {...{ s, slice, band }} />}
+          </Inspect>
         </>
       )
     case 'attention':
-      return (
-        <>
-          <b>Chunk {chunkIndex + 1} · layer 1 · head 0</b>
-          {control('Query', query, setQuery, 15)}
-          <p>
-            Key {attention.indexOf(peak)} has the highest weight at {peak.toFixed(6)}. The first 128
-            slots hold history. The last 16 are new.
-          </p>
-          <details>
-            <summary>All 144 weights</summary>
-            <div className="number-grid">
-              {Array.from(attention, (v, i) => (
-                <span key={i}>
-                  {i} · {v.toPrecision(4)}
-                </span>
-              ))}
-            </div>
-          </details>
-        </>
-      )
+      return <Attention s={s} />
     case 'greedy':
       return (
-        <>
-          <b>
-            Chunk {chunkIndex + 1} · emitted at {seconds(chunk.at)}
-          </b>
-          <table>
-            <thead>
-              <tr>
-                <th>Piece</th>
-                <th>Frame</th>
-                <th>Log p</th>
-              </tr>
-            </thead>
-            <tbody>
-              {chunk.tokens.map(([id, frame, p], i) => (
-                <tr key={i}>
-                  <td>{trace.vocab[id]}</td>
-                  <td>{frame}</td>
-                  <td>{p.toFixed(5)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <p>The streaming path runs separately from the full-context search.</p>
-        </>
+        <Inspect s={s} stream>
+          {(slice) => <Greedy {...{ s, slice }} />}
+        </Inspect>
       )
     case 'context':
       return pass ? (
@@ -280,116 +328,81 @@ function Evidence({
           {token ? (
             <>
               <b>Frame {token.frame} · first 64 channels</b>
-              {control('Channel', channel, setChannel, 63)}
+              <Range label="Channel" value={channel} set={setChannel} max={63} />
               <p>Activation {token.channels[channel].toFixed(7)}</p>
             </>
           ) : (
             <p>Select a pass with a token to see its encoder row.</p>
           )}
-          <details>
-            <summary>Six encoder stacks</summary>
-            <table>
-              <thead>
-                <tr>
-                  <th>Stack</th>
-                  <th>Layers</th>
-                  <th>Width</th>
-                  <th>Heads</th>
-                </tr>
-              </thead>
-              <tbody>
-                {[
-                  [2, 192, 4],
-                  [2, 256, 4],
-                  [3, 384, 4],
-                  [3, 512, 8],
-                  [3, 384, 4],
-                  [2, 256, 4],
-                ].map((row, i) => (
-                  <tr key={i}>
-                    <td>{i + 1}</td>
-                    {row.map((v, j) => (
-                      <td key={j}>{v}</td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </details>
+          {token && <Inspect s={s}>{(slice) => <Encoder {...{ s, slice }} />}</Inspect>}
         </>
       )
     case 'beam':
-      return token ? (
+      return pass ? (
         <>
-          <table>
-            <thead>
-              <tr>
-                <th>Token</th>
-                <th>Advance</th>
-                <th>Log score</th>
-              </tr>
-            </thead>
-            <tbody>
-              {token.choices.map(([id, jump, score], i) => (
-                <tr key={i} className={id === token.id && jump === token.jump ? 'chosen' : ''}>
-                  <td>{id ? trace.vocab[id] : 'Blank'}</td>
-                  <td>+{jump}</td>
-                  <td>{score.toFixed(5)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <p>
-            Four candidates from the same parent at frame {token.frame}. The highlighted row follows
-            the winning path.
-          </p>
-          <details>
-            <summary>How the scores work</summary>Parent log score + token log p + advance log p.
-            Identical histories can merge. The winning sequence finished at {pass!.score.toFixed(5)}
-            .
-          </details>
+          {token && (
+            <>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Token</th>
+                    <th>Advance</th>
+                    <th>Log score</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {token.choices.map(([id, jump, score], i) => (
+                    <tr key={i} className={id === token.id && jump === token.jump ? 'chosen' : ''}>
+                      <td>{piece(trace, id)}</td>
+                      <td>+{jump}</td>
+                      <td>{score.toFixed(5)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <p>
+                Four candidates from the same parent at frame {token.frame}. The highlighted row
+                follows the winning path. It ranked{' '}
+                {token.choices.findIndex(([id, d]) => id === token.id && d === token.jump) + 1} of 4
+                for this parent.
+              </p>
+            </>
+          )}
+          {!token && <p>No displayed token in this pass. Inspect the search below.</p>}
+          <Inspect s={s}>{(slice) => <Beam {...{ s, slice }} />}</Inspect>
         </>
       ) : (
-        <p>No token decision in this pass.</p>
+        <p>No search before the first full-context pass.</p>
       )
     case 'turn':
-      return (
-        <>
-          <b>
-            {turn
-              ? 'Last check at ' + seconds(turn.at) + ' · ' + (turn.p * 100).toFixed(1) + '%'
-              : 'No check yet'}
-          </b>
-          <p>Scores above 50% favor ending the sentence. These checks cover the whole recording.</p>
-          {trace.turns.map((t) => (
-            <div className="turn-row" key={t.at}>
-              <span>{seconds(t.at)}</span>
-              <meter min={0} max={1} value={t.p} />
-              {(t.p * 100).toFixed(1)}%
-            </div>
-          ))}
-          {commitIndex >= 0 && (
-            <button className="listen" onClick={() => choosePass(commitIndex)}>
-              View commit at {seconds(trace.passes[commitIndex].at)}
-            </button>
-          )}
-        </>
-      )
+      return <Turns {...{ s, seek, choosePass }} />
   }
 }
 
 export function Details(props: Props) {
   const { s, stage, guided, toggle, select, pick, restart } = props
   const { word, token, frame, trace, passIndex } = s
+  const [pinned, pin] = useState<number>()
+  const other = pinned === undefined ? undefined : trace.words[pinned][s.words.indexOf(word)]
+  const comparison = other?.tokens[word?.tokens.indexOf(token)]
   const step = steps.findIndex(([id]) => id === stage)
   const [title, Icon, , , color] = nodes[stage]
+  const [wide, expand] = useState(false)
   const scroll = useRef<HTMLDivElement>(null)
   useEffect(() => {
     scroll.current!.scrollTop = 0
   }, [stage, guided])
   return (
-    <aside aria-label={guided ? 'Walkthrough' : 'Node details'}>
+    <aside className={wide ? 'wide' : ''} aria-label={guided ? 'Walkthrough' : 'Node details'}>
       <div className="detail-top">
+        <button
+          className="expand-details"
+          aria-label={wide ? 'Collapse details' : 'Expand details'}
+          title={wide ? 'Collapse details' : 'Expand details'}
+          onClick={() => expand(!wide)}
+        >
+          {wide ? <Shrink /> : <Expand />}
+        </button>
         {guided ? (
           <>
             <BookOpen size={18} />
@@ -441,12 +454,36 @@ export function Details(props: Props) {
         {stage !== 'text' && (
           <>
             <p>{steps[step][2]}</p>
-            <div className={'large-preview ' + color}>
-              <Preview id={stage} s={s} />
-            </div>
+            {stage !== 'attention' && (
+              <div className={'large-preview ' + color}>
+                <Preview id={stage} s={s} />
+              </div>
+            )}
           </>
         )}
-        <Evidence key={stage} {...props} />
+        <Evidence key={stage} {...props} pinned={pinned} pin={pin} />
+        {stage !== 'text' && (
+          <p className="trace-source">
+            Captured from TinyASR ·{' '}
+            {['mel', 'attention', 'greedy'].includes(stage)
+              ? 'streaming chunk ' + (s.chunkIndex + 1)
+              : ['context', 'encoder', 'beam'].includes(stage)
+                ? s.pass
+                  ? 'pass ' + (passIndex + 1)
+                  : 'waiting for a pass'
+                : stage === 'audio'
+                  ? 'original PCM'
+                  : stage === 'turn'
+                    ? 'turn head'
+                    : 'Silero'}
+            . Calculations marked derived or recomputed use these recorded values.
+            {!s.followTime &&
+              token &&
+              frame === undefined &&
+              ['mel', 'attention', 'greedy', 'audio', 'vad'].includes(stage) &&
+              ' This token was emitted in padding. The view uses the word’s start time.'}
+          </p>
+        )}
         {word && token && (
           <div className="selection-info">
             <div>
@@ -468,8 +505,34 @@ export function Details(props: Props) {
                 ? 'silence padding'
                 : 'audio frame ' + frame + ' at ' + seconds(frame * 0.04)}
             </p>
+            {pinned !== undefined && pinned !== passIndex && (
+              <details>
+                <summary>Compare with pass {pinned + 1}</summary>
+                {comparison && s.pass?.map[0] === trace.passes[pinned].map[0] ? (
+                  <>
+                    <p>Same word and piece positions in each pass. The text may differ.</p>
+                    <Readout
+                      rows={[
+                        ['Word', other!.text + ' → ' + word.text],
+                        ['Piece', trace.vocab[comparison.id] + ' → ' + trace.vocab[token.id]],
+                        ['Frame', comparison.frame + ' → ' + token.frame],
+                        ['Token log p', fmt(comparison.logp) + ' → ' + fmt(token.logp)],
+                        ['Advance', comparison.jump + ' → ' + token.jump],
+                        ['Channel 0', fmt(comparison.channels[0]) + ' → ' + fmt(token.channels[0])],
+                      ]}
+                    />
+                  </>
+                ) : (
+                  <p>No corresponding token position in this sentence.</p>
+                )}
+              </details>
+            )}
             <details>
               <summary>Token details</summary>
+              <p>
+                Pieces {word.tokens.map((t) => trace.vocab[t.id]).join(' + ')} → displayed “
+                {word.text}”. The ▁ marker starts a word. Token 12 is omitted from the display.
+              </p>
               <p>
                 Token {token.id} · log p {token.logp.toFixed(6)}
                 <br />

@@ -21,7 +21,9 @@ Choose **Model Explorer** in the header or visit `/#/explorer` to replay the bun
 
 The timeline shares one time scale for the waveform, speech detector, log-mel features and committed words. Click or drag across the plots to seek. With the timeline focused, use Left and Right for 40 ms steps, Shift for 320 ms, and Home or End to jump. Choose **Final words** to jump to any committed word. Use the repeat button to loop the selected word.
 
-Opening Explorer stops any active demo input. Returning keeps the selected language and transcripts in this tab. The [Phase 2 sample trace](docs/model-explorer-phase-2.md) ships with the app, so direct visits need no model download or microphone permission.
+Choose **Expand details** on desktop to give calculations more room. Click an attention cell to inspect the query projection, softmax and weighted values. Under **Beam search**, select a token to see its competing choices, then follow branch IDs through merges and pruning. **End of turn** shows the score at each pause and what happened next. Pin a pass under **Transcript** to compare it with another prediction.
+
+Opening Explorer stops any active demo input. Returning keeps the selected language and transcripts in this tab. The [Phase 3 numerical replay](docs/model-explorer-phase-3.md) loads saved traces on demand. It needs no model download or microphone permission.
 
 ## Word timing
 

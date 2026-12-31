@@ -39,6 +39,7 @@ cp "$root/scripts/trace/trace.rs" src/trace.rs
 build_wasm traced
 if [[ ${1:-} == explorer ]]; then
   git apply "$root/scripts/trace/explorer.patch"
+  git apply "$root/scripts/trace/numerics.patch"
   build_wasm explorer
   mv explorer.wasm "$out/"
 fi

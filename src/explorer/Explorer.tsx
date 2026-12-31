@@ -80,6 +80,11 @@ export default function Explorer({ theme }: { theme: ReactNode }) {
           come from the streaming chunk at the inspected time. Encoder values and beam scores come
           from the selected full-context pass.
         </p>
+        <p>
+          Numerical details load one recorded chunk or pass at a time. Captured values come from the
+          fixed-clock WebAssembly replay. Derived equations use browser arithmetic and can differ
+          slightly from the float32 kernels.
+        </p>
       </dialog>
       {trace ? (
         <Workspace
@@ -269,7 +274,7 @@ function Workspace({ trace, guided, toggle, stage, select }: WorkspaceProps) {
       <div className="explorer-body">
         <Graph {...{ s, stage, select, choosePass, chooseWord }} />
         <Details
-          {...{ s, stage, select, guided, toggle, choosePass, play, pick }}
+          {...{ s, stage, select, guided, toggle, choosePass, play, pick, seek }}
           restart={() => {
             choosePass(first, startWord)
             select('text')

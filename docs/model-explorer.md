@@ -1,10 +1,10 @@
 # Speak and See · Model Explorer
 
-[Phase 2 English replay](model-explorer-phase-2.md) · [Phase 1 results and reproduction steps](model-explorer-phase-1.md) · [Initial source investigation](model-explorer-investigation.md)
+[Phase 3 numerical views](model-explorer-phase-3.md) · [Phase 2 English replay](model-explorer-phase-2.md) · [Phase 1 results and reproduction steps](model-explorer-phase-1.md) · [Initial source investigation](model-explorer-investigation.md)
 
 ## Agreed scope
 
-The goal is to follow a spoken phrase from microphone samples to the final prediction, inspect the computations behind a particular word, and see how later audio changes earlier predictions. This document records the scope agreed before the engineering investigation. Phase 2 implements the English sample replay. The remaining numerical views and microphone support belong to later phases.
+The goal is to follow a spoken phrase from microphone samples to the final prediction, inspect the computations behind a particular word, and see how later audio changes earlier predictions. This document records the scope agreed before the engineering investigation. Phase 3 adds numerical views to the English sample replay. Live microphone tracing belongs to Phase 4.
 
 | Decision | Choice | What it means |
 | --- | --- | --- |
