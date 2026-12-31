@@ -1,13 +1,14 @@
 // Average over each 16 kHz sample interval, including fractional input frames.
 // Carry the partial interval and the 40 ms packet across render quanta.
 class Capture extends AudioWorkletProcessor {
-  constructor() {
+  constructor({ processorOptions: { rate, packetSamples } }) {
     super()
-    this.ratio = sampleRate / 16000
+    this.ratio = sampleRate / rate
     this.remaining = this.ratio
     this.sum = 0
     this.index = 0
-    this.packet = new Float32Array(640)
+    this.packetSamples = packetSamples
+    this.packet = new Float32Array(packetSamples)
     this.closed = false
     this.port.onmessage = () => {
       this.closed = true
@@ -30,9 +31,9 @@ class Capture extends AudioWorkletProcessor {
           this.packet[this.index++] = this.sum / this.ratio
           this.sum = 0
           this.remaining = this.ratio
-          if (this.index === 640) {
+          if (this.index === this.packet.length) {
             this.port.postMessage(this.packet, [this.packet.buffer])
-            this.packet = new Float32Array(640)
+            this.packet = new Float32Array(this.packetSamples)
             this.index = 0
           }
         }

@@ -1,3 +1,12 @@
+import {
+  SAMPLE_RATE_HZ,
+  lastMelFrame,
+  MEL_FRAMES_PER_SECOND,
+  MEL_BANDS,
+  PACKET_SECONDS,
+  VAD_WINDOW_SECONDS,
+} from '../model.ts'
+import { CHUNK_FRAMES, QUERY_ROWS, OMITTED_TOKEN, models, englishSample } from './models.ts'
 import type { ExplorerLanguage } from './runtime'
 import type { Recognition, Word } from '../recognition'
 
@@ -54,7 +63,7 @@ export type TracedWord = Word & { tokens: Token[]; pass: number }
 export function tokenGroups(tokens: Token[], vocab: Recording['vocab']) {
   const groups: Token[][] = []
   for (const t of tokens) {
-    if (t.id === 12) continue
+    if (t.id === OMITTED_TOKEN) continue
     if (!groups.length || vocab[t.id].startsWith('▁')) groups.push([])
     groups.at(-1)!.push(t)
   }
@@ -62,7 +71,10 @@ export function tokenGroups(tokens: Token[], vocab: Recording['vocab']) {
 }
 export function attentionLayout(trace: Recording, index: number) {
   const chunk = trace.chunks[index]
-  return { keys: chunk.keys ?? 144, offset: chunk.offset ?? index * 16 * 144 }
+  return {
+    keys: chunk.keys ?? models.en.maxKeys,
+    offset: chunk.offset ?? index * QUERY_ROWS * models.en.maxKeys,
+  }
 }
 
 export function wordKey(text: string) {
@@ -97,7 +109,14 @@ export function indexTrace(data: Recording) {
     })
   })
   const committed = words.flatMap((list, i) => (passes[i].final ? list : []))
-  return { ...data, turns, words, committed, duration: 16, language: 'en' as ExplorerLanguage }
+  return {
+    ...data,
+    turns,
+    words,
+    committed,
+    duration: englishSample.duration,
+    language: 'en' as ExplorerLanguage,
+  }
 }
 export type Trace = ReturnType<typeof indexTrace> & {
   pcm: Int16Array | Float32Array
@@ -125,18 +144,21 @@ export async function loadTrace(signal: AbortSignal): Promise<Trace> {
   const data = indexTrace(JSON.parse(new TextDecoder().decode(json)))
   if (
     !data.shards ||
-    data.classifier?.length !== 196 ||
+    data.classifier?.length !== models.en.classifierWidth ||
     data.checks?.length !== data.turns.length ||
-    data.projection?.length !== 32 ||
-    data.ids?.length !== 1056 ||
-    wav.byteLength !== 512078 ||
-    mel.byteLength < 1600 * 80 * 4 ||
-    attention.byteLength !== data.chunks.length * 144 * 16 * 4
+    data.projection?.length !== models.en.queryChannels ||
+    data.ids?.length !== models.en.logits ||
+    wav.byteLength !==
+      englishSample.pcmOffset + data.duration * SAMPLE_RATE_HZ * Int16Array.BYTES_PER_ELEMENT ||
+    mel.byteLength <
+      data.duration * MEL_FRAMES_PER_SECOND * MEL_BANDS * Float32Array.BYTES_PER_ELEMENT ||
+    attention.byteLength !==
+      data.chunks.length * models.en.maxKeys * QUERY_ROWS * Float32Array.BYTES_PER_ELEMENT
   )
     throw Error('Incomplete recording')
   return {
     ...data,
-    pcm: new Int16Array(wav, 78),
+    pcm: new Int16Array(wav, englishSample.pcmOffset),
     mel: new Float32Array(mel),
     attention: new Float32Array(attention),
   }
@@ -157,11 +179,18 @@ export function selection(
   const frame = token && pass?.map[token.frame]
   // Streaming instruments track the playhead during free playback. A pinned
   // token uses its original frame instead, independently of pass completion.
-  const focus = followTime ? time : frame !== undefined ? frame * 0.04 : (word?.start ?? time)
-  const feature = clamp(Math.floor(focus * 100 + 1e-6), Math.ceil(trace.duration * 100) - 1)
-  const chunkIndex = Math.floor(feature / 32)
+  const focus = followTime
+    ? time
+    : frame !== undefined
+      ? frame * PACKET_SECONDS
+      : (word?.start ?? time)
+  const feature = clamp(
+    Math.floor(focus * MEL_FRAMES_PER_SECOND + 1e-6),
+    lastMelFrame(trace.pcm.length),
+  )
+  const chunkIndex = Math.floor(feature / CHUNK_FRAMES)
   const chunk = trace.chunks[chunkIndex]
-  const vadIndex = clamp(Math.floor(focus / 0.032 + 1e-6), trace.vad.length - 1)
+  const vadIndex = clamp(Math.floor(focus / VAD_WINDOW_SECONDS + 1e-6), trace.vad.length - 1)
   const turn = trace.turns.filter((t) => t.at <= (followTime ? time : (pass?.at ?? time))).at(-1)
   return {
     trace,

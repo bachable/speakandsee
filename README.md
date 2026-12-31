@@ -62,6 +62,7 @@ Publish the contents of dist at the root of an HTTPS static site. The host must 
 npm run build
 npm test
 node tests/explorer.mjs
+node tests/recovery.mjs
 node tests/live.mjs
 BROWSER=firefox node tests/live.mjs
 BROWSER=webkit node tests/live.mjs
@@ -85,6 +86,8 @@ BROWSER=webkit node tests/languages.mjs
 The Chrome tests use installed Google Chrome and synthetic microphone input. Set APP_URL to test another origin, with a trailing slash. Screenshots go to test-results.
 
 ## Experimental model tracing
+
+The [audio constants](src/model.ts) define packet and frame sizes. The [shared WASM bindings](src/tinyasr.ts) own a single active session per worker. For changes to the probes, update the [trace tags and layouts](src/explorer/traceFormat.ts), [model dimensions](src/explorer/models.ts) and [detail decoders](src/explorer/slices.ts) together. The saved English walkthrough and live replay share the detail format.
 
 The [Model Explorer phase 1 report](docs/model-explorer-phase-1.md) covers the separate instrumented WebAssembly build, parity checks and browser benchmarks. The normal demo runs the original TinyASR binary. The Explorer microphone uses a separate checked-in binary. Rust is only needed to rebuild it with `npm run trace:live` or to reproduce the instrumentation experiments.
 

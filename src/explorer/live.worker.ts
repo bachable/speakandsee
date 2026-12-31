@@ -1,7 +1,8 @@
-import { assetCache, languages } from '../languages'
+import { Tag, TraceMode, records } from './traceFormat'
+import { loadEngine } from '../engineAssets'
+import { PACKET_SAMPLES } from '../model'
 import {
   drainLimit,
-  records,
   replay,
   runtime,
   sampleLimit,
@@ -9,18 +10,28 @@ import {
   type Tape,
 } from './runtime'
 
-async function bytes(url: string) {
-  const cache = await assetCache
-  const response = (await cache?.match(url).catch(() => undefined)) ?? (await fetch(url))
-  if (!response.ok) throw Error('Cannot load ' + url)
-  const blob = await response.blob()
-  const data = new Uint8Array(await blob.arrayBuffer())
-  if (data[0] !== 31 || data[1] !== 139) return data
-  return new Uint8Array(
-    await new Response(blob.stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer(),
-  )
-}
+export type LiveRequest =
+  | { type: 'load'; language: ExplorerLanguage; refresh: boolean }
+  | { type: 'detail'; id: number; name: string }
+  | 'cancel'
+  | 'finish'
+  | Float32Array
+export type LiveResponse =
+  | { type: 'ready'; vocab: string[] }
+  | {
+      type: 'update'
+      events: string
+      batch: Float32Array
+      samples: number
+      done: boolean
+      ticks: number
+    }
+  | { type: 'detail'; id: number; data?: Float32Array; error?: string }
+  | { type: 'error'; error: string }
 
+const send = (message: LiveResponse, options?: StructuredSerializeOptions) =>
+  self.postMessage(message, options)
+const OVERVIEW_BYTES = 24 * 1024 * 1024
 let start: ReturnType<typeof runtime>
 let live: ReturnType<typeof start>
 let samples = 0,
@@ -29,36 +40,39 @@ let samples = 0,
 const tape: Tape = { ticks: [], packets: [] }
 const through = new Map<string, number>()
 
-async function load(language: ExplorerLanguage) {
-  const [wasm, model, detector] = await Promise.all([
-    bytes('/explorer/live.wasm'),
-    bytes('/engine/' + languages[language].file),
-    bytes('/engine/silero_vad.onnx.gz'),
-  ])
-  start = runtime(wasm, model, detector, language)
-  if (!start.vocab.length) throw Error('Missing Explorer instrumentation')
+async function load(language: ExplorerLanguage, refresh: boolean) {
+  start = await loadEngine(
+    language,
+    '/explorer/live.wasm',
+    (wasm, model, detector) => {
+      const engine = runtime(wasm, model, detector, language)
+      if (!engine.vocab.length) throw Error('Missing Explorer instrumentation')
+      return engine
+    },
+    refresh,
+  )
   live = start(() => {
     const t = performance.now() / 1000
     tape.ticks.push(t)
     return t
-  }, 3)
-  self.postMessage({ type: 'ready', vocab: start.vocab })
+  }, TraceMode.Overview)
+  send({ type: 'ready', vocab: start.vocab })
 }
 
 function push(pcm?: Float32Array) {
   samples += pcm?.length ?? 0
-  if (samples > sampleLimit || tape.packets.length > sampleLimit / 640)
+  if (samples > sampleLimit || tape.packets.length > sampleLimit / PACKET_SAMPLES)
     throw Error('Recording limit')
   const { events, batch } = live.push(pcm)
   summaryBytes += batch.byteLength + events.length * 2
-  if (summaryBytes > 24 * 1024 * 1024) throw Error('Overview limit')
+  if (summaryBytes > OVERVIEW_BYTES) throw Error('Overview limit')
   for (const { tag, row } of records(batch)) {
-    if (tag === 4) through.set('pass' + passes++, tape.packets.length)
-    if (tag === 3) through.set('chunk' + row[0], tape.packets.length)
+    if (tag === Tag.Pass) through.set('pass' + passes++, tape.packets.length)
+    if (tag === Tag.Chunk) through.set('chunk' + row[0], tape.packets.length)
   }
   tape.packets.push({ pcm, events, clockEnd: tape.ticks.length })
   if (!pcm) live.free()
-  self.postMessage(
+  send(
     { type: 'update', events, batch, samples, done: !pcm, ticks: tape.ticks.length },
     { transfer: [batch.buffer] },
   )
@@ -78,7 +92,13 @@ function detail(id: number, name: string) {
   const until = through.get(name)
   const match = /^(pass|chunk)(\d+)$/.exec(name)
   if (!match || until === undefined) throw Error('Missing trace')
-  active = replay(start, tape, until, match[1] === 'pass' ? 4 : 5, +match[2])
+  active = replay(
+    start,
+    tape,
+    until,
+    match[1] === 'pass' ? TraceMode.Pass : TraceMode.Chunk,
+    +match[2],
+  )
   const parts: Float32Array[] = []
   let length = 0
   function advance() {
@@ -95,12 +115,12 @@ function detail(id: number, name: string) {
             data.set(part, offset)
             offset += part.length
           }
-          self.postMessage({ type: 'detail', id, data }, { transfer: [data.buffer] })
+          send({ type: 'detail', id, data }, { transfer: [data.buffer] })
           return
         }
         if (value.length) {
           length += value.length
-          if (length * 4 > drainLimit) throw Error('Detail limit')
+          if (length * Float32Array.BYTES_PER_ELEMENT > drainLimit) throw Error('Detail limit')
           parts.push(value)
         }
         if (performance.now() >= deadline) {
@@ -110,18 +130,19 @@ function detail(id: number, name: string) {
       }
     } catch (e) {
       cancel()
-      self.postMessage({ type: 'detail', id, error: String(e) })
+      send({ type: 'detail', id, error: String(e) })
     }
   }
   advance()
 }
-self.onmessage = async ({ data }) => {
+self.onmessage = async ({ data }: MessageEvent<LiveRequest>) => {
   try {
-    if (data.type === 'load') await load(data.language)
-    else if (data === 'cancel') cancel()
-    else if (data.type === 'detail') detail(data.id, data.name)
-    else push(data === 'finish' ? undefined : data)
+    if (data === 'cancel') cancel()
+    else if (data === 'finish') push()
+    else if (data instanceof Float32Array) push(data)
+    else if (data.type === 'load') await load(data.language, data.refresh)
+    else detail(data.id, data.name)
   } catch (e) {
-    self.postMessage({ type: 'error', error: String(e) })
+    send({ type: 'error', error: String(e) })
   }
 }

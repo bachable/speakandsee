@@ -1,3 +1,5 @@
+import { englishSample } from './models'
+import { PACKET_SECONDS } from '../model'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, BookOpen, FileAudio2, RotateCw, Info, X, Mic, Trash2 } from 'lucide-react'
 import { languages } from '../languages'
@@ -13,13 +15,14 @@ import './explorer.css'
 type RecordingSource = ExplorerLanguage | false
 
 export default function Explorer({ theme }: { theme: ReactNode }) {
-  const [source, change] = useState({ mic: false as RecordingSource, version: 0 })
+  const [source, change] = useState({ mic: false as RecordingSource, version: 0, refresh: false })
   return (
     <Source
       key={source.version}
       theme={theme}
       mic={source.mic}
-      replace={(mic) => change({ mic, version: source.version + 1 })}
+      refresh={source.refresh}
+      replace={(mic, refresh = false) => change({ mic, refresh, version: source.version + 1 })}
     />
   )
 }
@@ -27,11 +30,13 @@ export default function Explorer({ theme }: { theme: ReactNode }) {
 function Source({
   theme,
   mic,
+  refresh,
   replace,
 }: {
   theme: ReactNode
   mic: RecordingSource
-  replace: (mic: RecordingSource) => void
+  refresh: boolean
+  replace: (mic: RecordingSource, refresh?: boolean) => void
 }) {
   const session = useRef<ReturnType<typeof microphone> | null>(null)
   const [state, update] = useState<MicState>({ status: 'loading' })
@@ -49,14 +54,18 @@ function Source({
   useEffect(() => {
     if (mic) {
       try {
-        session.current = microphone(mic, (next) => {
-          update(next)
-          if (next.status === 'failed') setTrace(undefined)
-          if (next.status === 'replay' && next.trace) {
-            setTrace(next.trace)
-            if (!next.trace.words.some((words) => words.length)) setGuide('vad')
-          }
-        })
+        session.current = microphone(
+          mic,
+          (next) => {
+            update(next)
+            if (next.status === 'failed') setTrace(undefined)
+            if (next.status === 'replay' && next.trace) {
+              setTrace(next.trace)
+              if (!next.trace.words.some((words) => words.length)) setGuide('vad')
+            }
+          },
+          refresh,
+        )
       } catch {
         update({ status: 'failed', error: 'The trace worker is unavailable.' })
       }
@@ -227,7 +236,7 @@ function Source({
           begin={() => session.current?.begin()}
           stop={() => session.current?.stop()}
           cancel={() => replace(false)}
-          retry={() => replace(mic)}
+          retry={() => replace(mic, state.reloadAssets)}
         />
       ) : (
         <div className="load-state" role="status">
@@ -261,9 +270,17 @@ type WorkspaceProps = {
   select: (id: Stage) => void
 }
 function opening(trace: Trace) {
+  // Prefer the featured correction when present. A regenerated sample may
+  // move it to a different pass or omit it, so use the live fallback below.
   if (!trace.mic) {
-    const first = trace.passes.findIndex((p) => p.at === 2.72)
-    return { first, startWord: trace.words[first].findIndex((w) => w.text === 'Stockholm') }
+    for (let i = 1; i < trace.words.length; i++) {
+      const index = trace.words[i].findIndex(
+        (word, j) =>
+          word.text === englishSample.correction.after &&
+          trace.words[i - 1][j]?.text === englishSample.correction.before,
+      )
+      if (index >= 0) return { first: i, startWord: index }
+    }
   }
   for (let i = 1; i < trace.words.length; i++) {
     if (trace.passes[i - 1].map[0] !== trace.passes[i].map[0]) continue
@@ -414,7 +431,7 @@ function Workspace({ trace, guided, toggle, stage, select }: WorkspaceProps) {
     stop()
     setCursor({ ...cursor, token, followTime: false })
     const frame = s.pass!.map[s.word.tokens[token].frame]
-    position(frame === undefined ? s.pass!.at : frame * 0.04)
+    position(frame === undefined ? s.pass!.at : frame * PACKET_SECONDS)
   }
   function chooseFinal(w: TracedWord) {
     if (w.pass < 0) return seek(w.start)

@@ -1,3 +1,5 @@
+import { MEL_BANDS, MEL_FRAMES_PER_SECOND, VAD_WINDOW_SECONDS, SAMPLE_RATE_HZ } from '../model'
+import { QUERY_ROWS } from './models'
 import { memo, useLayoutEffect, useRef } from 'react'
 import { attentionLayout, clamp, type Trace } from './trace'
 
@@ -30,16 +32,18 @@ export const Plot = memo(function Plot({ trace, start, end, kind, chunk = 0 }: P
     const { pcm, vad, mel, attention } = trace
     if (kind === 'mel' || kind === 'attention') {
       const spec = kind === 'mel'
-      const first = Math.round(start * 100)
+      const first = Math.round(start * MEL_FRAMES_PER_SECOND)
       const { keys, offset } = spec ? { keys: 0, offset: 0 } : attentionLayout(trace, chunk)
-      const w = (canvas.width = spec ? Math.max(1, Math.round(end * 100) - first) : keys)
-      const h = (canvas.height = spec ? 80 : 16)
+      const w = (canvas.width = spec
+        ? Math.max(1, Math.round(end * MEL_FRAMES_PER_SECOND) - first)
+        : keys)
+      const h = (canvas.height = spec ? MEL_BANDS : QUERY_ROWS)
       const pixels = ctx.createImageData(w, h)
       for (let x = 0; x < w; x++)
         for (let y = 0; y < h; y++) {
-          if (spec && (first + x) * 80 >= mel.length) continue
+          if (spec && (first + x) * MEL_BANDS >= mel.length) continue
           const color = spec
-            ? heat(mel[(first + x) * 80 + 79 - y])
+            ? heat(mel[(first + x) * MEL_BANDS + MEL_BANDS - 1 - y])
             : [7, 152, 146, 255 * Math.min(1, Math.sqrt(attention[offset + y * w + x] * 29))]
           pixels.data.set([...color.slice(0, 3), color[3] ?? 255], (y * w + x) * 4)
         }
@@ -56,7 +60,12 @@ export const Plot = memo(function Plot({ trace, start, end, kind, chunk = 0 }: P
         ctx.moveTo(0, h)
         for (let x = 0; x < w; x++) {
           const [p, on] =
-            vad[Math.min(vad.length - 1, Math.floor((start + (x / w) * (end - start)) / 0.032))]
+            vad[
+              Math.min(
+                vad.length - 1,
+                Math.floor((start + (x / w) * (end - start)) / VAD_WINDOW_SECONDS),
+              )
+            ]
           if (on) ctx.fillRect(x, h - 4, 1, 4)
           ctx.lineTo(x, 2 + (1 - p) * (h - 8))
         }
@@ -69,7 +78,8 @@ export const Plot = memo(function Plot({ trace, start, end, kind, chunk = 0 }: P
         return
       }
       const step = w > 600 ? 4 : 6
-      const sample = (x: number) => Math.floor(16000 * (start + Math.min(1, x / w) * (end - start)))
+      const sample = (x: number) =>
+        Math.floor(SAMPLE_RATE_HZ * (start + Math.min(1, x / w) * (end - start)))
       ctx.lineWidth = step - 1.6
       ctx.lineCap = 'round'
       ctx.beginPath()

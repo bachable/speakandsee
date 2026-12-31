@@ -1,3 +1,4 @@
+import { MEL_FRAMES_PER_SECOND as LEVELS_PER_SECOND } from './model'
 import { Fragment, useLayoutEffect, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, StepForward, ZoomIn, ZoomOut } from 'lucide-react'
 import type { Language } from './languages'
@@ -21,15 +22,15 @@ function range(word: Word) {
 // Each stored level covers 10 ms. Combine adjacent bins at wider views,
 // keeping the local peak. Only draw the visible slice of long recordings.
 function envelope(levels: number[], scale: number, from: number, to: number) {
-  const stride = Math.max(1, Math.round(300 / scale))
-  const step = (stride * scale) / 100
-  const stop = Math.min(levels.length, Math.ceil(to * 100))
+  const stride = Math.max(1, Math.round((3 * LEVELS_PER_SECOND) / scale))
+  const step = (stride * scale) / LEVELS_PER_SECOND
+  const stop = Math.min(levels.length, Math.ceil(to * LEVELS_PER_SECOND))
   let path = ''
-  for (let i = Math.floor((from * 100) / stride) * stride; i < stop; i += stride) {
+  for (let i = Math.floor((from * LEVELS_PER_SECOND) / stride) * stride; i < stop; i += stride) {
     let peak = 0
     for (let j = i; j < Math.min(stop, i + stride); j++) peak = Math.max(peak, levels[j])
     const height = Math.min(19, Math.max(0.7, Math.sqrt(peak) * 69))
-    path += `M${(i * scale) / 100 + step / 2} ${20 - height}v${height * 2}`
+    path += `M${(i * scale) / LEVELS_PER_SECOND + step / 2} ${20 - height}v${height * 2}`
   }
   return { path, stroke: Math.max(1, step - 1) }
 }

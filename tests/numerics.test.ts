@@ -40,6 +40,7 @@ function close(a: number, b: number, tolerance = 1e-5) {
 test('PCM, mirror, finish padding, DFT and filter bank agree with streaming values', () => {
   for (const frame of [0, 48, 240, 1599]) {
     const data = slice('chunk' + Math.floor(frame / 32))
+    assert.equal(data.kind, 'chunk')
     for (let band = 0; band < 80; band++) {
       const cell = spectrum(audio, data, frame, band)
       close(cell.log, mel[frame * 80 + band], 2e-6)
@@ -56,6 +57,7 @@ test('PCM, mirror, finish padding, DFT and filter bank agree with streaming valu
 test('every projected query, masked score, attention weight and weighted value', () => {
   for (let chunk = 0; chunk < trace.chunks.length; chunk++) {
     const data = slice('chunk' + chunk)
+    assert.equal(data.kind, 'chunk')
     for (let query = 0; query < 16; query++) {
       for (let c = 0; c < 32; c++) {
         const p = projection(trace, data, query, c)
@@ -92,7 +94,8 @@ test('all greedy decisions match two joiner outputs and streaming emissions', ()
   let next = 0
   for (const [chunk, c] of trace.chunks.entries()) {
     const data = slice('chunk' + chunk)
-    const emitted = []
+    assert.equal(data.kind, 'chunk')
+    const emitted: number[][] = []
     for (const row of data.greedy) {
       const [frame, id, jump] = row
       assert.equal(frame, next)
@@ -119,6 +122,7 @@ test('all greedy decisions match two joiner outputs and streaming emissions', ()
 test('all encoder stacks, beam parents, scores, merge IDs, prunes and winning paths', () => {
   for (const [index, pass] of trace.passes.entries()) {
     const data = slice('pass' + index)
+    assert.equal(data.kind, 'pass')
     assert.equal(data.stacks.length, 6)
     assert.equal(data.front.length, 5)
     let layer = 0

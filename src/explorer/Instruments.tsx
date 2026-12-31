@@ -1,16 +1,15 @@
 import { useState, useEffect, type ReactNode } from 'react'
-import { fetchSlice, type Slice } from './numerics'
+import type { ChunkSlice, PassSlice, Slice } from './slices'
+import { fetchSlice } from './numerics'
 import type { Selection } from './trace'
 
-export function Inspect({
-  s,
-  stream = false,
-  children,
-}: {
-  s: Selection
-  stream?: boolean
-  children: (slice: Slice) => ReactNode
-}) {
+type InspectProps = { s: Selection } & (
+  | { stream: true; children: (slice: ChunkSlice) => ReactNode }
+  | { stream?: false; children: (slice: PassSlice) => ReactNode }
+)
+
+export function Inspect(props: InspectProps) {
+  const { s, stream } = props
   const name = stream ? 'chunk' + s.chunkIndex : 'pass' + s.passIndex
   const [cancelled, cancel] = useState<string>()
   const [attempt, retry] = useState(0)
@@ -66,7 +65,9 @@ export function Inspect({
         </button>
       </p>
     )
-  return children(result.data)
+  if (props.stream && result.data.kind === 'chunk') return props.children(result.data)
+  if (!props.stream && result.data.kind === 'pass') return props.children(result.data)
+  throw Error('Unexpected slice kind')
 }
 
 export function Range({

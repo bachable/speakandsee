@@ -1,3 +1,5 @@
+import { BEAM_WIDTH } from '../model'
+import { models, QUERY_ROWS } from './models'
 import { useState, useRef, useEffect } from 'react'
 import {
   AudioLines,
@@ -149,7 +151,7 @@ function caption(id: Stage, s: Selection) {
   return {
     audio: '16 kHz · mono',
     mel: '80 bands · 10 ms',
-    attention: chunk ? '16 × ' + (chunk.keys ?? 144) : 'Unavailable',
+    attention: chunk ? QUERY_ROWS + ' × ' + (chunk.keys ?? models.en.maxKeys) : 'Unavailable',
     greedy: !chunk
       ? 'Unavailable'
       : 'Chunk ' +
@@ -158,8 +160,8 @@ function caption(id: Stage, s: Selection) {
         chunk.tokens.length +
         (chunk.tokens.length === 1 ? ' token' : ' tokens'),
     context: pass ? pass.map.length + ' frames + pad' : 'No pass yet',
-    encoder: pass ? pass.rows + ' × 512' : trace.language === 'vi' ? '4 stacks' : '6 stacks',
-    beam: 'Beam width 4',
+    encoder: pass ? pass.rows + ' × 512' : models[trace.language].stacks + ' stacks',
+    beam: 'Beam width ' + BEAM_WIDTH,
     vad: (trace.vad[vadIndex][0] * 100).toFixed(1) + '% speech',
     turn:
       trace.language === 'vi'
