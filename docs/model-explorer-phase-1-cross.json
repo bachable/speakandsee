@@ -1,0 +1,353 @@
+{
+  "browser": "159.0.8154.113",
+  "cpu": "Apple M4 Pro",
+  "hashes": {
+    "/pace.js": "9d1d9141a5f1e85c510cea5f8b105f988cbdc774a867c86395ceb14840e46f0e",
+    "/worker.js": "1be035070c1ea7d6951ca68a6c98a73eb58ef4715cbc974190b6288dbf746fee",
+    "/sample.wav": "0749180b7f1c17649571405a075374e2cb5e925184ef7aaec3f1a5c72ba149ff",
+    "/model.gz": "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53",
+    "/vad.gz": "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
+    "/stock": "feaf674f85b66ff80243397f3c10f103d5eef92ffae277490601ea45af2eb0e7",
+    "/rebuilt": "feaf674f85b66ff80243397f3c10f103d5eef92ffae277490601ea45af2eb0e7",
+    "/traced": "52ad80085c52d5b3b51b28a5a205a9a41c37faa7909fdb8efd7b3bb4680e470f"
+  },
+  "pairs": [
+    {
+      "stock": {
+        "wall": 16521,
+        "compute": 7538.099999785423,
+        "max": 323.69999998807907,
+        "over40": 52,
+        "lag": 617.5999999940395,
+        "memory": 94240768,
+        "bytes": 0,
+        "peak": 0,
+        "identicalCommits": true,
+        "clock": 892,
+        "text": "I took the early train to Stockholm this morning. Just to see the sunrise. When I got there, the whole city was covered in fog, so I bought a cinnamon bun and waited for the sun to find me.",
+        "sameText": true,
+        "changedWords": [],
+        "matchedResponses": 401
+      },
+      "live": {
+        "wall": 16171,
+        "compute": 7300.800000041723,
+        "max": 307.5,
+        "over40": 52,
+        "lag": 302.80000001192093,
+        "memory": 94240768,
+        "bytes": 587224,
+        "peak": 32436,
+        "chunks": 52,
+        "passes": 45,
+        "identicalCommits": false,
+        "clock": 890,
+        "text": "I took the early train to Stockholm this morning. Just to see the sunrise. When I got there, the whole city was covered in fog, so I bought a cinnamon bun and waited for the sun to find me.",
+        "sameText": true,
+        "changedWords": [
+          {
+            "index": 29,
+            "from": {
+              "text": "cinnamon",
+              "start": 11.4,
+              "end": 12.08
+            },
+            "to": {
+              "text": "cinnamon",
+              "start": 11.4,
+              "end": 12.04
+            }
+          },
+          {
+            "index": 30,
+            "from": {
+              "text": "bun",
+              "start": 12.08,
+              "end": 12.28
+            },
+            "to": {
+              "text": "bun",
+              "start": 12.04,
+              "end": 12.24
+            }
+          },
+          {
+            "index": 31,
+            "from": {
+              "text": "and",
+              "start": 12.88,
+              "end": 12.92
+            },
+            "to": {
+              "text": "and",
+              "start": 12.84,
+              "end": 12.88
+            }
+          },
+          {
+            "index": 32,
+            "from": {
+              "text": "waited",
+              "start": 13.2,
+              "end": 13.68
+            },
+            "to": {
+              "text": "waited",
+              "start": 13.16,
+              "end": 13.64
+            }
+          },
+          {
+            "index": 33,
+            "from": {
+              "text": "for",
+              "start": 13.68,
+              "end": 13.84
+            },
+            "to": {
+              "text": "for",
+              "start": 13.64,
+              "end": 13.68
+            }
+          },
+          {
+            "index": 34,
+            "from": {
+              "text": "the",
+              "start": 13.84,
+              "end": 14
+            },
+            "to": {
+              "text": "the",
+              "start": 13.96,
+              "end": 14.12
+            }
+          },
+          {
+            "index": 35,
+            "from": {
+              "text": "sun",
+              "start": 14,
+              "end": 14.2
+            },
+            "to": {
+              "text": "sun",
+              "start": 14.12,
+              "end": 14.32
+            }
+          },
+          {
+            "index": 36,
+            "from": {
+              "text": "to",
+              "start": 14.64,
+              "end": 14.68
+            },
+            "to": {
+              "text": "to",
+              "start": 14.6,
+              "end": 14.64
+            }
+          },
+          {
+            "index": 37,
+            "from": {
+              "text": "find",
+              "start": 14.96,
+              "end": 15
+            },
+            "to": {
+              "text": "find",
+              "start": 14.92,
+              "end": 14.96
+            }
+          },
+          {
+            "index": 38,
+            "from": {
+              "text": "me.",
+              "start": 15.44,
+              "end": 15.48
+            },
+            "to": {
+              "text": "me.",
+              "start": 15.4,
+              "end": 15.44
+            }
+          }
+        ],
+        "matchedResponses": 401
+      },
+      "differentPackets": 13
+    },
+    {
+      "live": {
+        "wall": 16489.5,
+        "compute": 7382.500000119209,
+        "max": 318.89999997615814,
+        "over40": 52,
+        "lag": 587.2999999821186,
+        "memory": 94240768,
+        "bytes": 589064,
+        "peak": 32436,
+        "chunks": 52,
+        "passes": 46,
+        "identicalCommits": true,
+        "clock": 892,
+        "text": "I took the early train to Stockholm this morning. Just to see the sunrise. When I got there, the whole city was covered in fog, so I bought a cinnamon bun and waited for the sun to find me.",
+        "sameText": true,
+        "changedWords": [],
+        "matchedResponses": 401
+      },
+      "stock": {
+        "wall": 16169.200000017881,
+        "compute": 7324.799999952316,
+        "max": 313.19999998807907,
+        "over40": 52,
+        "lag": 301.10000002384186,
+        "memory": 94240768,
+        "bytes": 0,
+        "peak": 0,
+        "identicalCommits": false,
+        "clock": 890,
+        "text": "I took the early train to Stockholm this morning. Just to see the sunrise. When I got there, the whole city was covered in fog, so I bought a cinnamon bun and waited for the sun to find me.",
+        "sameText": true,
+        "changedWords": [
+          {
+            "index": 29,
+            "from": {
+              "text": "cinnamon",
+              "start": 11.4,
+              "end": 12.08
+            },
+            "to": {
+              "text": "cinnamon",
+              "start": 11.4,
+              "end": 12.04
+            }
+          },
+          {
+            "index": 30,
+            "from": {
+              "text": "bun",
+              "start": 12.08,
+              "end": 12.28
+            },
+            "to": {
+              "text": "bun",
+              "start": 12.04,
+              "end": 12.24
+            }
+          },
+          {
+            "index": 31,
+            "from": {
+              "text": "and",
+              "start": 12.88,
+              "end": 12.92
+            },
+            "to": {
+              "text": "and",
+              "start": 12.84,
+              "end": 12.88
+            }
+          },
+          {
+            "index": 32,
+            "from": {
+              "text": "waited",
+              "start": 13.2,
+              "end": 13.68
+            },
+            "to": {
+              "text": "waited",
+              "start": 13.16,
+              "end": 13.64
+            }
+          },
+          {
+            "index": 33,
+            "from": {
+              "text": "for",
+              "start": 13.68,
+              "end": 13.84
+            },
+            "to": {
+              "text": "for",
+              "start": 13.64,
+              "end": 13.68
+            }
+          },
+          {
+            "index": 34,
+            "from": {
+              "text": "the",
+              "start": 13.84,
+              "end": 14
+            },
+            "to": {
+              "text": "the",
+              "start": 13.96,
+              "end": 14.12
+            }
+          },
+          {
+            "index": 35,
+            "from": {
+              "text": "sun",
+              "start": 14,
+              "end": 14.2
+            },
+            "to": {
+              "text": "sun",
+              "start": 14.12,
+              "end": 14.32
+            }
+          },
+          {
+            "index": 36,
+            "from": {
+              "text": "to",
+              "start": 14.64,
+              "end": 14.68
+            },
+            "to": {
+              "text": "to",
+              "start": 14.6,
+              "end": 14.64
+            }
+          },
+          {
+            "index": 37,
+            "from": {
+              "text": "find",
+              "start": 14.96,
+              "end": 15
+            },
+            "to": {
+              "text": "find",
+              "start": 14.92,
+              "end": 14.96
+            }
+          },
+          {
+            "index": 38,
+            "from": {
+              "text": "me.",
+              "start": 15.44,
+              "end": 15.48
+            },
+            "to": {
+              "text": "me.",
+              "start": 15.4,
+              "end": 15.44
+            }
+          }
+        ],
+        "matchedResponses": 401
+      },
+      "differentPackets": 7
+    }
+  ],
+  "words": 39
+}

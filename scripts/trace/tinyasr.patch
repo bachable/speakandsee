@@ -1,0 +1,207 @@
+diff --git a/src/fbank.rs b/src/fbank.rs
+index febdeb0..fecc45d 100644
+--- a/src/fbank.rs
++++ b/src/fbank.rs
+@@ -130,2 +130,6 @@ impl Fbank {
+         }
++        if crate::trace::STREAM.get() && i % 32 == 16 && crate::trace::selected(i / 32) {
++            let m = &self.mel[40];
++            crate::trace::record(10, &[&[i as f32, 40., m.first as f32, out[40]], &pow, &m.w]);
++        }
+     }
+diff --git a/src/kernels.rs b/src/kernels.rs
+index 3d3684f..5c41377 100644
+--- a/src/kernels.rs
++++ b/src/kernels.rs
+@@ -1728,6 +1728,16 @@ impl Quant {
+             let rows = out.len() / n;
+             let act = if wide { pack_act16(&a[r0 / 2 * k..(r0 + rows) / 2 * k], rows / 2, k, g) } else { pack_act(&a[r0 * k..(r0 + rows) * k], rows, k, g) };
+             self.block(path, &act, p0, (p0 + mbp).min(pairs), m, 0, np, bias, out, r0, 0, n);
++            // Query 8, channel 0 of the first packed projection. Read the actual paired SIMD operands.
++            if crate::trace::PROJECT.get() && self.int4 && (m, n, k, g) == (16, 272, 192, 64)
++                && (r0..r0 + rows).contains(&8) {
++                let r = 8 - r0;
++                let codes: Vec<_> = (0..k).map(|i| self.at(0, i).0 as f32).collect();
++                let scales: Vec<_> = (0..3).map(|c| self.at(0, c * g).1).collect();
++                let quant: Vec<_> = (0..k).map(|i| act.q[r / 2 * 2 * k + i / 8 * 16 + r % 2 * 8 + i % 8] as f32).collect();
++                let act_scales: Vec<_> = (0..3).map(|c| act.s[(r / 2 * 3 + c) * 4 + r % 2 * 2]).collect();
++                crate::trace::record(11, &[&[bias[0], out[r * n]], &a[8*k..9*k], &codes, &scales, &quant, &act_scales]);
++            }
+             crate::pool::give_i8(act.q);
+             crate::pool::give(act.s);
+         });
+diff --git a/src/lib.rs b/src/lib.rs
+index 1928d30..270b243 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -45,6 +45,7 @@ extern crate alloc;
+ mod compat;
+ mod context;
+ mod fbank;
++pub mod trace;
+ mod kernels;
+ pub mod lid;
+ mod model;
+diff --git a/src/model.rs b/src/model.rs
+index d9b2588..2fa0ffa 100644
+--- a/src/model.rs
++++ b/src/model.rs
+@@ -596,8 +596,11 @@ impl AttnWeights {
+     /// `pe`: encodings of the relative positions -(left + t - 1) ..= t - 1 (`rel_pes`, the same for every layer).
+     fn apply(&self, x: &[f32], t: usize, keys: Option<&mut Vec<f32>>, left: usize, masked: &[bool], pe: &[f32]) -> Vec<f32> {
+         let (h, qd, pd) = (self.heads, self.qd, self.pd);
++        let inspect = crate::trace::FIRST_LAYER.replace(false) && t == 16 && left == 128 && qd == 32 && pd == 4;
++        crate::trace::PROJECT.set(inspect);
+         let y = self.in_proj.apply(x, t);
+         let w = y.len() / t;
++        crate::trace::PROJECT.set(false);
+         let qdim = h * qd;
+         let mut k = zeros(t * qdim);
+         for i in 0..t {
+@@ -638,7 +641,15 @@ impl AttnWeights {
+                         *r = -1000.0;
+                     }
+                 }
++                if inspect && hh == 0 && i == 8 {
++                    let keys: Vec<_> = k.chunks_exact(qdim).flat_map(|r| r[..qd].iter().copied()).collect();
++                    let pos: Vec<_> = p.chunks_exact(h * pd).skip(n0).take(tk).flat_map(|r| r[..pd].iter().copied()).collect();
++                    let mask: Vec<_> = masked.iter().map(|&v| v as u8 as f32).collect();
++                    crate::trace::record(12, &[&qh[i * qd..(i + 1) * qd], &keys,
++                        &y[i * w + 2 * qdim..i * w + 2 * qdim + pd], &pos, &mask, row]);
++                }
+                 crate::kernels::softmax_inplace(row);
++                if inspect && hh == 0 && i == 8 { crate::trace::record(13, &[row]); }
+             }
+             [qh, pt].into_iter().for_each(give);
+         });
+@@ -2233,6 +2244,11 @@ impl Model {
+             if let Some(o) = list.iter_mut().find(|o| same(o, &hy)) {
+                 let (a, b) = (o.logp.max(hy.logp), o.logp.min(hy.logp));
+                 o.logp = a + (1.0 + exp(b - a)).ln();
++                if !hy.toks.is_empty() && crate::trace::first(4) {
++                    let prior: Vec<_> = o.toks.iter().map(|t| t.id as f32).collect();
++                    let incoming: Vec<_> = hy.toks.iter().map(|t| t.id as f32).collect();
++                    crate::trace::record(16, &[&[a, b, o.logp], &prior, &incoming]);
++                }
+             } else {
+                 list.push(hy);
+             }
+@@ -2264,6 +2280,10 @@ impl Model {
+                     }
+                     cur.swap(j, best);
+                 }
++                if cur.len() > keep && crate::trace::first(8) {
++                    let scores: Vec<_> = cur.iter().map(|h| h.logp).collect();
++                    crate::trace::record(17, &[&[keep as f32], &scores]);
++                }
+                 cur.truncate(keep);
+                 {  // decoder step for the survivors only, as one batch
+                     pend.clear();
+@@ -2314,6 +2334,12 @@ impl Model {
+                             }
+                         }
+                     }
++                    if cand.first().is_some_and(|c| ids[c.1] != 0) && crate::trace::first(2) {
++                        let map: Vec<_> = ids.iter().map(|&v| v as f32).collect();
++                        let kept: Vec<_> = cand.iter().flat_map(|&(s, k, d)| [ids[k] as f32, d as f32, s]).collect();
++                        crate::trace::record(15, &[&[i as f32, _round as f32, hi as f32, hy.logp, vn as f32],
++                            &map, &lgall[hi * vn..(hi + 1) * vn], &ldall[hi * dn..(hi + 1) * dn], &kept]);
++                    }
+                     for &(score, k, d) in &cand {
+                         let id = ids[k];
+                         let mut nh = hy.clone();
+@@ -2395,6 +2421,11 @@ impl Model {
+                     dec.run = 0;
+                 }
+             }
++            if crate::trace::STREAM.get() && id != 0 && crate::trace::first(1) {
++                let map: Vec<_> = ids.iter().map(|&v| v as f32).collect();
++                crate::trace::record(14, &[&[(frame0 + i as u32) as f32, id as f32, d as f32,
++                    toks.last().unwrap().logp, ids.len() as f32], &map, &logit, &dl]);
++            }
+             i += d;
+         }
+         dec.skip = i - t;
+@@ -2600,7 +2631,10 @@ impl<'m> Stream<'m> {
+         let n = self.audio0 + self.audio.len();
+         let ready = if self.finished { Fbank::num_frames(n) } else { Fbank::num_ready(n) };
+         if ready > self.nfeat {
++            crate::trace::STREAM.set(true);
+             let f = self.fb.frames_at(&self.audio, self.audio0, self.nfeat, ready);
++            crate::trace::STREAM.set(false);
++            crate::trace::record(2, &[&[self.nfeat as f32], &f]);
+             self.feats.extend_from_slice(&f);
+             self.nfeat = ready;
+         }
+@@ -2608,7 +2642,12 @@ impl<'m> Stream<'m> {
+         let (win, step) = (self.window(), 2 * self.m.chunk);
+         while self.chunks * step + win <= self.nfeat {
+             let s = self.chunks * step - self.feat0;
++            crate::trace::record(3, &[&[self.chunks as f32]]);
++            crate::trace::STREAM.set(true);
++            crate::trace::FIRST_LAYER.set(crate::trace::selected(self.chunks));
+             let t = self.chunk(&self.feats[s * BINS..(s + win) * BINS].to_vec());
++            crate::trace::STREAM.set(false);
++            crate::trace::FIRST_LAYER.set(false);
+             out.extend(t);
+             self.chunks += 1;
+         }
+diff --git a/src/session.rs b/src/session.rs
+index 21ba657..d1486a0 100644
+--- a/src/session.rs
++++ b/src/session.rs
+@@ -359,11 +359,20 @@ impl<'m> Session<'m> {
+         if map.is_empty() {
+             return;
+         }
++        if crate::trace::live() {
++            let frames: Vec<_> = map.iter().map(|&i| i as f32).collect();
++            crate::trace::record(4, &[&[self.pos as f32, final_pass as u8 as f32], &frames]);
++        }
+         let t0 = self.now();
+         // the search on this thread: other threads sleep through its small steps (fewer cycles, a few ms later);
+         // in low_cpu mode, mid-sentence live refreshes use greedy (beam 1), while sentence-end / finish use opt.beam
+         let beam = if self.opt.low_cpu && !final_pass { 1 } else { self.opt.beam };
+         let tk = self.m.asr.full(&x, self.lang, beam, true, self.ctx_graph.as_ref());
++        if crate::trace::live() {
++            for t in &tk {
++                crate::trace::record(5, &[&[t.frame as f32, t.id as f32, t.logp]]);
++            }
++        }
+         let secs = match (t0, self.now()) {
+             (Some(a), Some(b)) => b - a,
+             _ => x.len() as f64 / SR as f64 * self.opt.decode_rtf as f64,
+@@ -543,6 +552,7 @@ impl<'m> Session<'m> {
+             let p = self.m.vad.chunk(&mut self.vst, &self.vbuf[..CHUNK]);
+             self.vbuf.drain(..CHUNK);
+             self.v_on = p > vad_on || (self.v_on && p > vad_off);
++            crate::trace::record(1, &[&[p, self.v_on as u8 as f32]]);
+         }
+         let voiced = self.v_on;
+         // end of utterance: the end-of-turn head at 0.24 s of silence (it was trained on 0-0.5 s of silence after the
+diff --git a/web/wasm/src/lib.rs b/web/wasm/src/lib.rs
+index d944a0a..087e1f2 100644
+--- a/web/wasm/src/lib.rs
++++ b/web/wasm/src/lib.rs
+@@ -75,3 +75,21 @@ mod threads {
+         unsafe { task(ctx, i) }
+     }
+ }
++
++// Speak and See trace API. Copy the buffer before any further engine calls.
++#[unsafe(no_mangle)]
++pub extern "C" fn tinyasr_trace_reset(mode: u32, chunk: usize) {
++    tinyasr::trace::reset(mode, chunk);
++}
++#[unsafe(no_mangle)]
++pub extern "C" fn tinyasr_trace_ptr() -> *const f32 {
++    tinyasr::trace::ptr()
++}
++#[unsafe(no_mangle)]
++pub extern "C" fn tinyasr_trace_len() -> i32 {
++    tinyasr::trace::len()
++}
++#[unsafe(no_mangle)]
++pub extern "C" fn tinyasr_trace_clear() {
++    tinyasr::trace::clear();
++}

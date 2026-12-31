@@ -5,6 +5,11 @@
   "type": "module",
   "scripts": {
     "assets": "node scripts/assets.mjs",
+    "trace:build": "npm run assets && bash scripts/trace/build.sh",
+    "trace:check": "node --test scripts/trace/buffer.test.mjs && node scripts/trace/benchmark.mjs --quick && node scripts/trace/verify.mjs --quick",
+    "trace:benchmark": "node scripts/trace/benchmark.mjs && node scripts/trace/verify.mjs",
+    "trace:pace": "node scripts/trace/benchmark.mjs --paced",
+    "trace:cross": "node scripts/trace/benchmark.mjs --cross",
     "dev": "npm run assets && vite",
     "build": "npm run assets && tsc --noEmit && vite build",
     "preview": "vite preview",

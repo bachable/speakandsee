@@ -65,6 +65,10 @@ BROWSER=webkit node tests/languages.mjs
 
 The Chrome tests use installed Google Chrome and synthetic microphone input. Set APP_URL to test another origin, with a trailing slash. Screenshots go to test-results.
 
+## Experimental model tracing
+
+The [Model Explorer phase 1 report](docs/model-explorer-phase-1.md) covers the separate instrumented WebAssembly build, parity checks and browser benchmarks. The normal demo runs the original TinyASR binary. Rust is only needed to rebuild the experimental engines.
+
 ## Credits
 
 The worker adapts the upstream [web demo](https://github.com/dkaraush/tinyasr/tree/c2e03f26442ab2e4b9e14c3919a85eede2f86d84/web) for one active language at a time. The TinyASR runtime and model use Apache 2.0. Silero VAD uses MIT. Licenses for the runtime, models, fonts and other bundled libraries are included in public.

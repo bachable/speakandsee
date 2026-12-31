@@ -1,0 +1,133 @@
+{
+  "browser": "159.0.8154.113",
+  "cpu": "Apple M4 Pro",
+  "hashes": {
+    "/pace.js": "e6f547bea03ff2428a9e46c32bbd0c1a92346f1569998be8ae03e83952f2c528",
+    "/worker.js": "1be035070c1ea7d6951ca68a6c98a73eb58ef4715cbc974190b6288dbf746fee",
+    "/sample.wav": "0749180b7f1c17649571405a075374e2cb5e925184ef7aaec3f1a5c72ba149ff",
+    "/model.gz": "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53",
+    "/vad.gz": "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
+    "/stock": "feaf674f85b66ff80243397f3c10f103d5eef92ffae277490601ea45af2eb0e7",
+    "/rebuilt": "feaf674f85b66ff80243397f3c10f103d5eef92ffae277490601ea45af2eb0e7",
+    "/traced": "52ad80085c52d5b3b51b28a5a205a9a41c37faa7909fdb8efd7b3bb4680e470f"
+  },
+  "pairs": [
+    {
+      "stock": {
+        "wall": 16473.90000000596,
+        "compute": 7522.499999970198,
+        "max": 310.90000000596046,
+        "over40": 52,
+        "lag": 573.8000000119209,
+        "memory": 94240768,
+        "bytes": 0,
+        "peak": 0,
+        "identicalCommits": true,
+        "clock": 892
+      },
+      "live": {
+        "wall": 16471.59999999404,
+        "compute": 7580.8999999165535,
+        "max": 308.40000000596046,
+        "over40": 53,
+        "lag": 571.9000000059605,
+        "memory": 94240768,
+        "bytes": 589012,
+        "peak": 32436,
+        "chunks": 52,
+        "passes": 46,
+        "identicalCommits": true,
+        "clock": 892
+      },
+      "differentPackets": 3
+    },
+    {
+      "live": {
+        "wall": 16480.5,
+        "compute": 7619.199999988079,
+        "max": 314.7999999821186,
+        "over40": 53,
+        "lag": 580.2999999821186,
+        "memory": 94240768,
+        "bytes": 589064,
+        "peak": 32436,
+        "chunks": 52,
+        "passes": 46,
+        "identicalCommits": true,
+        "clock": 892
+      },
+      "stock": {
+        "wall": 16476.40000000596,
+        "compute": 7607.900000184774,
+        "max": 309.2000000178814,
+        "over40": 52,
+        "lag": 576.2000000178814,
+        "memory": 94240768,
+        "bytes": 0,
+        "peak": 0,
+        "identicalCommits": false,
+        "clock": 890
+      },
+      "differentPackets": 7
+    },
+    {
+      "stock": {
+        "wall": 16171.40000000596,
+        "compute": 7262.199999898672,
+        "max": 309.5,
+        "over40": 50,
+        "lag": 303,
+        "memory": 94240768,
+        "bytes": 0,
+        "peak": 0,
+        "identicalCommits": false,
+        "clock": 888
+      },
+      "live": {
+        "wall": 16487.59999999404,
+        "compute": 7470.700000107288,
+        "max": 315.89999997615814,
+        "over40": 50,
+        "lag": 585.8999999761581,
+        "memory": 94240768,
+        "bytes": 588628,
+        "peak": 32436,
+        "chunks": 52,
+        "passes": 45,
+        "identicalCommits": false,
+        "clock": 890
+      },
+      "differentPackets": 7
+    },
+    {
+      "live": {
+        "wall": 16181.5,
+        "compute": 7268.999999701977,
+        "max": 315.09999999403954,
+        "over40": 51,
+        "lag": 311.59999999403954,
+        "memory": 94240768,
+        "bytes": 587224,
+        "peak": 32436,
+        "chunks": 52,
+        "passes": 45,
+        "identicalCommits": false,
+        "clock": 890
+      },
+      "stock": {
+        "wall": 16181.40000000596,
+        "compute": 7349.2999997437,
+        "max": 331,
+        "over40": 52,
+        "lag": 292.40000000596046,
+        "memory": 94240768,
+        "bytes": 0,
+        "peak": 0,
+        "identicalCommits": true,
+        "clock": 890
+      },
+      "differentPackets": 5
+    }
+  ],
+  "words": 39
+}
