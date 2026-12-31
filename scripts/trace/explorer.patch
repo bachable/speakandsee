@@ -1,0 +1,90 @@
+--- a/src/model.rs
++++ b/src/model.rs
+@@ -597,7 +597,7 @@
+     fn apply(&self, x: &[f32], t: usize, keys: Option<&mut Vec<f32>>, left: usize, masked: &[bool], pe: &[f32]) -> Vec<f32> {
+         let (h, qd, pd) = (self.heads, self.qd, self.pd);
+         let inspect = crate::trace::FIRST_LAYER.replace(false) && t == 16 && left == 128 && qd == 32 && pd == 4;
+-        crate::trace::PROJECT.set(inspect);
++        crate::trace::PROJECT.set(false);
+         let y = self.in_proj.apply(x, t);
+         let w = y.len() / t;
+         crate::trace::PROJECT.set(false);
+@@ -640,16 +640,9 @@
+                     if m {
+                         *r = -1000.0;
+                     }
+-                }
+-                if inspect && hh == 0 && i == 8 {
+-                    let keys: Vec<_> = k.chunks_exact(qdim).flat_map(|r| r[..qd].iter().copied()).collect();
+-                    let pos: Vec<_> = p.chunks_exact(h * pd).skip(n0).take(tk).flat_map(|r| r[..pd].iter().copied()).collect();
+-                    let mask: Vec<_> = masked.iter().map(|&v| v as u8 as f32).collect();
+-                    crate::trace::record(12, &[&qh[i * qd..(i + 1) * qd], &keys,
+-                        &y[i * w + 2 * qdim..i * w + 2 * qdim + pd], &pos, &mask, row]);
+                 }
+                 crate::kernels::softmax_inplace(row);
+-                if inspect && hh == 0 && i == 8 { crate::trace::record(13, &[row]); }
++                if inspect && hh == 0 { crate::trace::record(21, &[row]); }
+             }
+             [qh, pt].into_iter().for_each(give);
+         });
+@@ -1317,6 +1310,8 @@
+ /// One beam-search hypothesis: decoder state, total log-probability, tokens, context graph state.
+ #[derive(Clone)]
+ pub struct Hyp {
++    // Follow the same representative history as toks when the beam merges paths.
++    decisions: Vec<[f32; 14]>,
+     dec: Decoding,
+     logp: f32,
+     toks: Vec<Token>,
+@@ -2347,7 +2342,16 @@
+                         if id != 0 {
+                             if let Some(cg) = ctx {
+                                 nh.ctx = cg.step(nh.ctx, id).0;
++                            }
++                            let mut step = [0.; 14];
++                            step[0] = d as f32;
++                            step[1] = ld[d];
++                            for (j, &(logp, idx, jump)) in cand.iter().enumerate() {
++                                step[2 + 3*j] = ids[idx] as f32;
++                                step[3 + 3*j] = jump as f32;
++                                step[4 + 3*j] = logp;
+                             }
++                            nh.decisions.push(step);
+                             nh.toks.push(Token { id, frame: i as u32, logp: lt[k] });
+                             nh.pending = true;
+                         }
+@@ -2376,11 +2380,18 @@
+                 h.logp += cg.finalize(h.ctx);
+             }
+         }
++        if let Some(h) = done.iter().max_by(|a, b| a.logp.total_cmp(&b.logp)) {
++            crate::trace::record(18, &[&[t as f32, h.logp]]);
++            for (tok, step) in h.toks.iter().zip(&h.decisions) {
++                let start = tok.frame as usize * 512;
++                crate::trace::record(19, &[&[tok.id as f32, tok.frame as f32], step, &enc[start..start+64]]);
++            }
++        }
+         Model::best(&done)
+     }
+
+     fn start_beam(&self, lang: usize) -> Vec<Hyp> {
+-        vec![Hyp { dec: Decoding::new(self, lang), logp: 0.0, toks: Vec::new(), pending: false, ctx: 0 }]
++        vec![Hyp { decisions: Vec::new(), dec: Decoding::new(self, lang), logp: 0.0, toks: Vec::new(), pending: false, ctx: 0 }]
+     }
+
+     fn best(hyps: &[Hyp]) -> Vec<Token> {
+@@ -2644,10 +2655,13 @@
+             let s = self.chunks * step - self.feat0;
+             crate::trace::record(3, &[&[self.chunks as f32]]);
+             crate::trace::STREAM.set(true);
+-            crate::trace::FIRST_LAYER.set(crate::trace::selected(self.chunks));
++            crate::trace::FIRST_LAYER.set(true);
+             let t = self.chunk(&self.feats[s * BINS..(s + win) * BINS].to_vec());
+             crate::trace::STREAM.set(false);
+             crate::trace::FIRST_LAYER.set(false);
++            for tok in &t {
++                crate::trace::record(20, &[&[tok.id as f32, tok.frame as f32, tok.logp]]);
++            }
+             out.extend(t);
+             self.chunks += 1;
+         }

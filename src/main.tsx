@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
+import { lazy, Suspense, useState, useEffect, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   ArrowUpRight,
@@ -11,6 +11,7 @@ import {
   LockKeyhole,
   Mic,
   Moon,
+  Workflow,
   Play,
   RotateCw,
   Square,
@@ -30,8 +31,11 @@ function clock(seconds: number) {
   return pair(seconds / 60) + ':' + pair(seconds % 60)
 }
 
+const Explorer = lazy(() => import('./explorer/Explorer'))
 function App() {
-  const d = useDictation(),
+  const [exploring, setExploring] = useState(location.hash === '#/explorer')
+  const [visitedDemo, setVisitedDemo] = useState(!exploring)
+  const d = useDictation(visitedDemo),
     s = d.session
   const [dark, setDark] = useState(() => {
     try {
@@ -73,10 +77,28 @@ function App() {
     return () => clearTimeout(id)
   }, [notice])
   useEffect(() => {
-    const el = transcript.current!
+    const el = transcript.current
+    if (!el) return
     if (!count) follow.current = true
     if (follow.current) el.scrollTop = el.scrollHeight
-  }, [text, count])
+  }, [text, count, exploring])
+  useEffect(() => {
+    const navigate = () => {
+      const next = location.hash === '#/explorer'
+      if (!next) setVisitedDemo(true)
+      setExploring(next)
+      window.scrollTo(0, 0)
+    }
+    window.addEventListener('hashchange', navigate)
+    return () => window.removeEventListener('hashchange', navigate)
+  }, [])
+  useEffect(() => {
+    document.title = exploring
+      ? 'Model Explorer · Speak and See'
+      : 'Speak and See (SnS) · Live dictation'
+    if (exploring && waiting) d.cancel()
+    if (exploring && active) d.stop()
+  }, [exploring, waiting, active])
   async function copy() {
     try {
       await navigator.clipboard.writeText(text)
@@ -92,6 +114,30 @@ function App() {
     a.click()
     setTimeout(() => URL.revokeObjectURL(a.href), 1000)
   }
+  const theme = (
+    <button
+      className="icon theme"
+      aria-label={dark ? 'Use light theme' : 'Use dark theme'}
+      onClick={() => {
+        setDark(!dark)
+        try {
+          localStorage.setItem('theme', dark ? 'light' : 'dark')
+        } catch {
+          /* private mode */
+        }
+      }}
+    >
+      {dark ? <Sun /> : <Moon />}
+    </button>
+  )
+  if (exploring)
+    return (
+      <div className={dark ? 'app dark' : 'app'}>
+        <Suspense fallback={<div role="status">Opening Model Explorer…</div>}>
+          <Explorer theme={theme} />
+        </Suspense>
+      </div>
+    )
   return (
     <div className={dark ? 'app dark' : 'app'}>
       <header>
@@ -107,6 +153,9 @@ function App() {
             <i />
             {status}
           </span>
+          <a className="explorer-link" href="#/explorer" aria-label="Model Explorer">
+            <Workflow size={16} /> <span>Model Explorer</span>
+          </a>
           <a
             href="https://huggingface.co/TelegramMessenger/TinyASR"
             target="_blank"
@@ -114,20 +163,7 @@ function App() {
           >
             TinyASR <ArrowUpRight size={14} />
           </a>
-          <button
-            className="icon theme"
-            aria-label={dark ? 'Use light theme' : 'Use dark theme'}
-            onClick={() => {
-              setDark(!dark)
-              try {
-                localStorage.setItem('theme', dark ? 'light' : 'dark')
-              } catch {
-                /* private mode */
-              }
-            }}
-          >
-            {dark ? <Sun /> : <Moon />}
-          </button>
+          {theme}
         </div>
       </header>
       <main>

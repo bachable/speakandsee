@@ -4,7 +4,7 @@ import { assetCache, languages, preferredLanguage, type Language } from './langu
 import { empty, update, type Message, type Session } from './recognition'
 
 type State = 'loading' | 'ready' | 'pending' | 'active' | 'finishing' | 'failed'
-export function useDictation() {
+export function useDictation(enabled = true) {
   const [state, setState] = useState<State>('loading')
   const [progress, setProgress] = useState(0)
   const [source, setSource] = useState<Source>('mic')
@@ -27,6 +27,7 @@ export function useDictation() {
     level.current = 0
   }
   useEffect(() => {
+    if (!enabled) return
     const worker = new Worker(new URL('./engine.worker.ts', import.meta.url), { type: 'module' })
     engine.current = worker
     const fail = (message: string) => {
@@ -68,7 +69,7 @@ export function useDictation() {
       cancel()
       worker.terminate()
     }
-  }, [version, language])
+  }, [version, language, enabled])
   function stop() {
     if (!stopInput.current) return
     setState('finishing')

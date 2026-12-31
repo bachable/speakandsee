@@ -6,10 +6,18 @@ import { once } from 'node:events'
 import assert from 'node:assert/strict'
 import { cpus } from 'node:os'
 
+const explorer = process.argv.includes('--explorer')
 const cross = process.argv.includes('--cross')
 const paced = cross || process.argv.includes('--paced')
 const files = new Map(
   Object.entries({
+    ...(explorer
+      ? {
+          '/explorer.js': 'scripts/trace/explorer.js',
+          '/clock.json': 'scripts/trace/english-clock.json',
+          '/explorer': '.tinyasr/explorer.wasm',
+        }
+      : {}),
     ...(paced ? { '/pace.js': 'scripts/trace/pace.js' } : {}),
     '/worker.js': 'scripts/trace/worker.js',
     '/sample.wav': 'public/sample.wav',
@@ -51,7 +59,9 @@ try {
   const run = await page.evaluate(
     (opts) =>
       new Promise((resolve, reject) => {
-        const worker = new Worker(opts.paced ? '/pace.js' : '/worker.js')
+        const worker = new Worker(
+          opts.explorer ? '/explorer.js' : opts.paced ? '/pace.js' : '/worker.js',
+        )
         worker.onerror = (e) => reject(Error(e.message))
         worker.onmessage = ({ data }) => {
           if (data.progress) console.log(data.progress)
@@ -60,18 +70,40 @@ try {
         }
         worker.postMessage(opts)
       }),
-    { paced, cross, rounds: quick ? 0 : 8, pace: !quick },
+    { explorer, paced, cross, rounds: quick ? 0 : 8, pace: !quick },
   )
   const report = { browser: browser.version(), cpu: cpus()[0].model, hashes, ...run }
-  const file = cross
-    ? '.tinyasr/cross.json'
-    : paced
-      ? '.tinyasr/pace.json'
-      : quick
-        ? '.tinyasr/quick.json'
-        : '.tinyasr/benchmark.json'
-  writeFileSync(file, JSON.stringify(report, null, 2))
-  console.log(file, run.warm ?? run.pairs)
+  if (explorer) {
+    for (const [key, hash] of Object.entries(
+      JSON.parse(readFileSync('docs/model-explorer-phase-1.json')).hashes,
+    ))
+      if (key !== '/worker.js') assert.equal(hashes[key], hash)
+    for (const key of ['mel', 'attention']) {
+      writeFileSync(
+        'public/explorer/' + key + '.f32',
+        new Uint8Array(new Float32Array(report[key]).buffer),
+      )
+      delete report[key]
+    }
+    writeFileSync('public/explorer/english.json', JSON.stringify(report) + '\n')
+    console.log(
+      'Verified English sample',
+      report.events.length,
+      'events,',
+      report.passes.length,
+      'passes',
+    )
+  } else {
+    const file = cross
+      ? '.tinyasr/cross.json'
+      : paced
+        ? '.tinyasr/pace.json'
+        : quick
+          ? '.tinyasr/quick.json'
+          : '.tinyasr/benchmark.json'
+    writeFileSync(file, JSON.stringify(report, null, 2))
+    console.log(file, run.warm ?? run.pairs)
+  }
 } finally {
   server.close()
   await browser.close()

@@ -37,6 +37,11 @@ git init -q
 git apply "$root/scripts/trace/tinyasr.patch"
 cp "$root/scripts/trace/trace.rs" src/trace.rs
 build_wasm traced
+if [[ ${1:-} == explorer ]]; then
+  git apply "$root/scripts/trace/explorer.patch"
+  build_wasm explorer
+  mv explorer.wasm "$out/"
+fi
 if cmp -s rebuilt.wasm traced.wasm; then echo "Missing instrumentation" >&2; exit 1; fi
 shasum -a 256 rebuilt.wasm traced.wasm
 mv rebuilt.wasm traced.wasm "$out/"

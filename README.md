@@ -15,6 +15,14 @@ Open the localhost URL printed by Vite. Use the language selector beside **Trans
 
 Stop the session before changing languages. Switching keeps the latest transcript and inspector history for each language in the current tab. Starting again replaces the selected language’s results. Reloading clears all transcripts.
 
+## Model Explorer
+
+Choose **Model Explorer** in the header or visit `/#/explorer` to replay the bundled English sample. The walkthrough starts with “Stockham” changing to “Stockholm” after another 320 ms of audio. Click a node to inspect it, choose a pass, or select a word and a token to follow its path. Toggle **Walkthrough** to explore independently and resume the same step.
+
+The timeline shares one time scale for the waveform, speech detector, log-mel features and committed words. Click or drag across the plots to seek. With the timeline focused, use Left and Right for 40 ms steps, Shift for 320 ms, and Home or End to jump. Choose **Final words** to jump to any committed word. Use the repeat button to loop the selected word.
+
+Opening Explorer stops any active demo input. Returning keeps the selected language and transcripts in this tab. The [Phase 2 sample trace](docs/model-explorer-phase-2.md) ships with the app, so direct visits need no model download or microphone permission.
+
 ## Word timing
 
 Open **Model inspector** to see a single scrollable track with a time ruler, word labels and the audio level measured every 10 ms. The bar under each word marks its estimated duration. Short labels can extend into pauses for readability. Dashed outlines indicate predictions that may change.
@@ -48,6 +56,8 @@ Publish the contents of dist at the root of an HTTPS static site. The host must 
 
 ```sh
 npm test
+npm run build
+node tests/explorer.mjs
 # In another terminal while the dev server runs on port 5173
 node tests/demo.mjs
 MIC_MS=56300 node tests/demo.mjs mic

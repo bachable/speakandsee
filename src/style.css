@@ -944,3 +944,20 @@ del,
     --glass: var(--paper);
   }
 }
+.nav .explorer-link {
+  display: flex;
+  gap: 7px;
+}
+@media (max-width: 720px) {
+  .nav .explorer-link {
+    padding-left: 12px;
+    margin-left: 12px;
+  }
+  .nav .explorer-link span {
+    display: none;
+  }
+  .nav .explorer-link svg {
+    width: 21px;
+    height: 21px;
+  }
+}

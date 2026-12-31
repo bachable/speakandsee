@@ -27,7 +27,7 @@ async function engine(url, model, detector) {
   api.tinyasr_dealloc(a, model.length)
   api.tinyasr_dealloc(v, detector.length)
   const lang = put(new TextEncoder().encode('en\0'))
-  return async function run(pcm, mode, reference, paced = false, chunk = 1) {
+  return async function run(pcm, mode, reference, paced = false, chunk = 1, capture) {
     const ticks = [],
       events = [],
       traces = [],
@@ -66,7 +66,11 @@ async function engine(url, model, detector) {
       if (mode) {
         const n = api.tinyasr_trace_len()
         if (n < 0) throw Error('Trace buffer overflow')
-        if (n) traces.push(new Float32Array(api.memory.buffer, api.tinyasr_trace_ptr(), n).slice())
+        if (n) {
+          const batch = new Float32Array(api.memory.buffer, api.tinyasr_trace_ptr(), n).slice()
+          traces.push(batch)
+          capture?.(events.length - 1, batch)
+        }
         api.tinyasr_trace_clear()
       }
       calls.push(performance.now() - t)
