@@ -4,7 +4,7 @@
 
 ## Agreed scope
 
-The goal is to follow a spoken phrase from microphone samples to the final prediction, inspect the computations behind a particular word, and see how later audio changes earlier predictions. This document records the scope agreed before the engineering investigation. Phase 3 adds numerical views to the English sample replay. Phase 4 adds live tracing and on-demand replay for English microphone recordings.
+The goal is to follow a spoken phrase from microphone samples to the final prediction, inspect the computations behind a particular word, and see how later audio changes earlier predictions. This document records the scope agreed before the engineering investigation. Phase 3 adds numerical views to the English sample replay. Phase 4 introduced live tracing and on-demand replay for English microphone recordings. Explorer now also supports Vietnamese recordings.
 
 | Decision | Choice | What it means |
 | --- | --- | --- |
@@ -31,7 +31,7 @@ Before feature development, document feasibility, the proposed user experience a
 
 **Lead with a revision.** In a run of the bundled English sample, the recognizer wrote “Stockham this year” and then “Stockholm this morning” 320 ms later. Let someone hear what changed, compare the two predictions and follow the evidence back to the audio. The [investigation](model-explorer-investigation.md) records how this was measured and which details still need a custom build.
 
-Open **Model Explorer** from the demo as a full-screen view at `#/explorer`. Offer **Play English sample** and **Record in English**. Explain that Explorer keeps audio in this tab for replay until cleared, replaced or exited. The regular demo keeps its existing behavior. Its past microphone sessions have no saved audio to reopen. Preserve the user's main language and transcript when returning.
+Open **Model Explorer** from the demo as a full-screen view at `#/explorer`. Offer **Play English sample**, **Record in English** and **Record in Vietnamese**. Explain that Explorer keeps audio in this tab for replay until cleared, replaced or exited. The regular demo keeps its existing behavior. Its past microphone sessions have no saved audio to reopen. Preserve the user's main language and transcript when returning.
 
 ### Three ways to explore one recording
 

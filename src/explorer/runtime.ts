@@ -9,7 +9,33 @@ type API = { memory: WebAssembly.Memory } & Record<
   (...args: number[]) => number
 >
 
-export function runtime(wasm: Uint8Array<ArrayBuffer>, model: Uint8Array, detector: Uint8Array) {
+export type ExplorerLanguage = 'en' | 'vi'
+
+// TinyASR supplies the offset after parsing the tensor directory. Both TZF
+// versions store the remaining pieces as length-prefixed UTF-8 strings.
+function vocabulary(model: Uint8Array, offset: number) {
+  const view = new DataView(model.buffer, model.byteOffset, model.byteLength)
+  const count = view.getUint32(offset, true)
+  if (!count || count > 65536) throw Error('Invalid vocabulary')
+  offset += 4
+  const decoder = new TextDecoder('utf-8', { fatal: true })
+  const pieces = Array.from({ length: count }, () => {
+    const size = view.getUint16(offset, true)
+    offset += 2
+    const piece = decoder.decode(model.subarray(offset, offset + size))
+    offset += size
+    return piece
+  })
+  if (offset !== model.length) throw Error('Bad vocabulary bounds')
+  return pieces
+}
+
+export function runtime(
+  wasm: Uint8Array<ArrayBuffer>,
+  model: Uint8Array,
+  detector: Uint8Array,
+  language: ExplorerLanguage = 'en',
+) {
   let now = () => performance.now() / 1000
   const api = new WebAssembly.Instance(new WebAssembly.Module(wasm), {
     env: { now: () => now() },
@@ -29,9 +55,9 @@ export function runtime(wasm: Uint8Array<ArrayBuffer>, model: Uint8Array, detect
   if (!m) throw Error(read(err))
   api.tinyasr_dealloc(a, model.length)
   api.tinyasr_dealloc(v, detector.length)
-  const lang = put(new TextEncoder().encode('en\0'))
+  const lang = put(new TextEncoder().encode(language + '\0'))
   const ptr = api.tinyasr_alloc(640 * 4)
-  return function start(clock: () => number, mode: number, target = 0) {
+  function start(clock: () => number, mode: number, target = 0) {
     now = clock
     api.tinyasr_trace_reset?.(mode, target)
     const session = api.tinyasr_session_new(m, lang, api.tinyasr_clock(), 4, 0, err, 512)
@@ -55,6 +81,9 @@ export function runtime(wasm: Uint8Array<ArrayBuffer>, model: Uint8Array, detect
       },
     }
   }
+  // The uninstrumented binary is also used as the parity reference in tests.
+  const vocab = api.tinyasr_trace_vocab ? vocabulary(model, api.tinyasr_trace_vocab()) : []
+  return Object.assign(start, { vocab })
 }
 
 export function* records(batch: Float32Array) {

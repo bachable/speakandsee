@@ -1,5 +1,13 @@
 import { assetCache, languages } from '../languages'
-import { drainLimit, records, replay, runtime, sampleLimit, type Tape } from './runtime'
+import {
+  drainLimit,
+  records,
+  replay,
+  runtime,
+  sampleLimit,
+  type ExplorerLanguage,
+  type Tape,
+} from './runtime'
 
 async function bytes(url: string) {
   const cache = await assetCache
@@ -13,24 +21,6 @@ async function bytes(url: string) {
   )
 }
 
-// The pinned English TZF3 pack ends with length-prefixed UTF-8 token pieces.
-function vocabulary(model: Uint8Array) {
-  const view = new DataView(model.buffer)
-  let offset = 38231256
-  if (view.getUint32(offset, true) !== 3104) throw Error('Unknown vocabulary')
-  offset += 4
-  const decoder = new TextDecoder()
-  const vocab = Array.from({ length: 3104 }, () => {
-    const size = view.getUint16(offset, true)
-    offset += 2
-    const piece = decoder.decode(model.subarray(offset, offset + size))
-    offset += size
-    return piece
-  })
-  if (offset !== model.length) throw Error('Bad vocabulary bounds')
-  return vocab
-}
-
 let start: ReturnType<typeof runtime>
 let live: ReturnType<typeof start>
 let samples = 0,
@@ -39,19 +29,20 @@ let samples = 0,
 const tape: Tape = { ticks: [], packets: [] }
 const through = new Map<string, number>()
 
-async function load() {
+async function load(language: ExplorerLanguage) {
   const [wasm, model, detector] = await Promise.all([
     bytes('/explorer/live.wasm'),
-    bytes('/engine/' + languages.en.file),
+    bytes('/engine/' + languages[language].file),
     bytes('/engine/silero_vad.onnx.gz'),
   ])
-  start = runtime(wasm, model, detector)
+  start = runtime(wasm, model, detector, language)
+  if (!start.vocab.length) throw Error('Missing Explorer instrumentation')
   live = start(() => {
     const t = performance.now() / 1000
     tape.ticks.push(t)
     return t
   }, 3)
-  self.postMessage({ type: 'ready', vocab: vocabulary(model) })
+  self.postMessage({ type: 'ready', vocab: start.vocab })
 }
 
 function push(pcm?: Float32Array) {
@@ -126,7 +117,7 @@ function detail(id: number, name: string) {
 }
 self.onmessage = async ({ data }) => {
   try {
-    if (data === 'load') await load()
+    if (data.type === 'load') await load(data.language)
     else if (data === 'cancel') cancel()
     else if (data.type === 'detail') detail(data.id, data.name)
     else push(data === 'finish' ? undefined : data)

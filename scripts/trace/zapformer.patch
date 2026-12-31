@@ -1,0 +1,251 @@
+diff --git a/src/kernels.rs b/src/kernels.rs
+index 2ae2d51..330d9f9 100644
+--- a/src/kernels.rs
++++ b/src/kernels.rs
+@@ -1728,20 +1728,23 @@ impl Quant {
+             let rows = out.len() / n;
+             let act = if wide { pack_act16(&a[r0 / 2 * k..(r0 + rows) / 2 * k], rows / 2, k, g) } else { pack_act(&a[r0 * k..(r0 + rows) * k], rows, k, g) };
+             self.block(path, &act, p0, (p0 + mbp).min(pairs), m, 0, np, bias, out, r0, 0, n);
+-            // The first query head and the final turn classifier both use 192 inputs.
++            // Zapformer recomputes a sliding window. Keep only the last 16 queries.
+             let turn = (m, n) == (1, 1);
+-            if crate::trace::PROJECT.get() && self.int4 && (k, g) == (192, 64)
+-                && (turn || (m, n) == (16, 272)) {
++            let zap = (k, n) == (256, 400) && m >= 16;
++            if crate::trace::PROJECT.get() && self.int4 && g == 64
++                && (zap || (k == 192 && (turn || (m, n) == (16, 272)))) {
++                let groups = k / g;
+                 if r0 == 0 {
+-                    for j in 0..n.min(32) {
++                    for j in 0..n.min(if zap { 48 } else { 32 }) {
+                         let codes: Vec<_> = (0..k).map(|i| self.at(j, i).0 as f32).collect();
+-                        let scales: Vec<_> = (0..3).map(|c| self.at(j, c * g).1).collect();
++                        let scales: Vec<_> = (0..groups).map(|c| self.at(j, c * g).1).collect();
+                         crate::trace::record(if turn { 42 } else { 25 }, &[&[bias[j]], &scales, &codes]);
+                     }
+                 }
+                 for r in 0..rows {
++                    if zap && r0 + r < m - 16 { continue; }
+                     let quant: Vec<_> = (0..k).map(|i| act.q[r / 2 * 2 * k + i / 8 * 16 + r % 2 * 8 + i % 8] as f32).collect();
+-                    let scales: Vec<_> = (0..3).map(|c| act.s[(r / 2 * 3 + c) * 4 + r % 2 * 2]).collect();
++                    let scales: Vec<_> = (0..groups).map(|c| act.s[(r / 2 * groups + c) * 4 + r % 2 * 2]).collect();
+                     crate::trace::record(if turn { 43 } else { 26 }, &[&scales, &a[(r0+r)*k..(r0+r+1)*k], &quant]);
+                 }
+             }
+diff --git a/src/model.rs b/src/model.rs
+index b2128f7..26f17c5 100644
+--- a/src/model.rs
++++ b/src/model.rs
+@@ -347,6 +347,7 @@ impl<'a> Tensors<'a> {
+             let scale_off = r.skip(scale_len)?;
+             t.insert(k, (dims, TensorMeta::Int { bits, group, row, raw_off, raw_len, scale_off, scale_len, st }));
+         }
++        crate::trace::VOCAB.set(r.pos() as usize);
+         let pieces = (0..r.u32()?).map(|_| r.str()).collect::<R<Vec<_>>>()?;
+         Ok(Tensors { cfg, text, t, src: r.into_source(), pieces })
+     }
+diff --git a/src/session.rs b/src/session.rs
+index c70942e..e94d67b 100644
+--- a/src/session.rs
++++ b/src/session.rs
+@@ -627,7 +627,12 @@ impl<'m> Session<'m> {
+                     self.end_sentence();
+                 }
+             } else if q == if head { 75 } else { 40 } {
+-                crate::trace::record(47, &[&[self.pos as f32, 1.]]);
++                // No turn classifier in the Vietnamese pack. Record the actual timeout.
++                if head {
++                    crate::trace::record(47, &[&[self.pos as f32, 1.]]);
++                } else {
++                    crate::trace::record(52, &[&[self.pos as f32, q as f32]]);
++                }
+                 self.end_sentence();
+             }
+             self.quiet = q - 1;
+diff --git a/src/trace.rs b/src/trace.rs
+index a777bad..d4f1dd8 100644
+--- a/src/trace.rs
++++ b/src/trace.rs
+@@ -4,6 +4,7 @@ use std::cell::{Cell, RefCell};
+
+ const LIMIT: usize = 2 * 1024 * 1024; // 8 MiB between host drains
+ thread_local! {
++    pub static VOCAB: Cell<usize> = const { Cell::new(0) };
+     static DATA: RefCell<Vec<f32>> = const { RefCell::new(Vec::new()) };
+     static OVERFLOW: Cell<bool> = const { Cell::new(false) };
+     static MODE: Cell<u32> = const { Cell::new(0) };
+@@ -72,7 +73,7 @@ pub fn overview() -> bool { MODE.get() == 3 }
+ pub fn record(tag: u8, parts: &[&[f32]]) {
+     let keep = match tag {
+         24 => true, // frame selected in Fbank
+-        26..=29 | 39 => chunk_detail(CHUNK.get()),
++        26..=29 | 39 | 53 => chunk_detail(CHUNK.get()),
+         30..=37 | 40..=41 => pass_detail(),
+         25 | 38 => overview() && CHUNK.get() == 0,
+         _ => overview(),
+diff --git a/src/zapformer.rs b/src/zapformer.rs
+index 7a54c72..e2725ca 100644
+--- a/src/zapformer.rs
++++ b/src/zapformer.rs
+@@ -223,6 +223,7 @@ fn conv3_swash<const CIN: usize>(
+         give(col);
+         give(yb);
+     });
++    crate::trace::column(30, &y[pad*fo*n..(pad+to)*fo*n], fo*n);
+     (y, to, fo)
+ }
+
+@@ -295,6 +296,7 @@ impl ZapEmbed {
+         });
+         give(rows);
+
++        crate::trace::column(30, &z, row);
+         let mut out = self.out.apply(&z, tc);
+         give(z);
+         for v in out.iter_mut() {
+@@ -506,7 +508,11 @@ impl ZapAttn {
+
+         let mut xq = copy(x_qkp);
+         self.in_norm.apply(&mut xq, dim);
++        let inspect = crate::trace::FIRST_LAYER.replace(false) && chunk_s == 16 && t >= 16;
++        let detail = inspect && crate::trace::chunk_detail(crate::trace::CHUNK.get());
++        crate::trace::PROJECT.set(detail || (inspect && crate::trace::CHUNK.get() == 0));
+         let qkp = self.qkp_in_proj.apply(&xq, t);
++        crate::trace::PROJECT.set(false);
+         give(xq);
+
+         // Precompute rel_w_basis = rel_w @ basis.T: (h * pd) x n_lags
+@@ -570,6 +576,15 @@ impl ZapAttn {
+             let rwb_p = Packed::from_cols(rwb_h, pd, n_lags);
+             let pos_all = gemm(&ph, t, &rwb_p, None);
+
++            if detail && hi == 0 {
++                let keys: Vec<_> = qkp.chunks_exact(qkp_dim).flat_map(|r| r[qdim..qdim+qd].iter().copied()).collect();
++                // For i = t - 16 + query, the lag row for key j is 15 - query + j.
++                let mut pos = Vec::new();
++                for lag in 0..t+15 {
++                    for c in 0..pd { pos.push(rwb_h[c*n_lags + lag]); }
++                }
++                crate::trace::record(27, &[&keys, &pos]);
++            }
+             // Add strided pos_scores, apply chunk mask if streaming, softmax each row
+             for i in 0..t {
+                 let srow = &mut scores[i * t..(i + 1) * t];
+@@ -590,11 +605,23 @@ impl ZapAttn {
+                         srow[j] = if j < lo_j || j >= hi_j { -1000.0 } else { srow[j] + prow[j] };
+                     }
+                 }
++                let capture = inspect && hi == 0 && i >= t - 16;
++                if capture && detail {
++                    crate::trace::record(53, &[&[lo_j as f32, hi_j as f32], &qkp[i*qkp_dim..i*qkp_dim+qd]]);
++                    crate::trace::record(28, &[&qh[i*qd..(i+1)*qd], &ph[i*pd..(i+1)*pd], srow]);
++                }
+                 crate::kernels::softmax_inplace(srow);
++                if capture { crate::trace::record(21, &[srow]); }
+             }
+
+             // out_h = scores (t x t) @ vh (t x vd)
+             let oh = gemm_attn_wv(&scores, t, t, &v_all, vd, vdim, hi * vd);
++            if detail && hi == 0 {
++                let head = |x: &[f32]| x.chunks_exact(vdim).flat_map(|r| &r[..vd]).copied().collect::<Vec<_>>();
++                let base = (t - 16) * vdim;
++                crate::trace::record(29, &[&[vd as f32], &head(&v_all), &oh[(t-16)*vd..],
++                    &head(&wm[base..]), &head(&g_out[base..])]);
++            }
+             out_h.copy_from_slice(&oh);
+             give(oh);
+
+@@ -642,26 +669,32 @@ impl ZapLayer {
+         chunk_s: usize,
+         left_chunks: usize,
+     ) {
++        let probe = |x: &[f32]| crate::trace::column(32, x, dim);
++        probe(src);
+         let src_orig = copy(src);
+
+         // ff1
+         let f1 = self.ff1.forward(src, t);
+         add(src, &f1);
++        probe(src);
+         give(f1);
+
+         // self_attn(src_pre_ff1 = src_orig, src)
+         let sa = self.attn.forward(&src_orig, src, t, dim, basis_p, chunk_s, left_chunks);
+         add(src, &sa);
++        probe(src);
+         give(sa);
+
+         // optional conv + ff2
+         if let Some(conv) = &self.conv {
+             let cv = conv.forward(src, t);
+             add(src, &cv);
++            probe(src);
+             give(cv);
+             if let Some(ff2) = &self.ff2 {
+                 let f2 = ff2.forward(src, t);
+                 add(src, &f2);
++                probe(src);
+                 give(f2);
+             }
+         }
+@@ -670,12 +703,14 @@ impl ZapLayer {
+         for (s, &o) in src.iter_mut().zip(&src_orig) {
+             *s = o + 0.25 * (*s - o);
+         }
++        probe(src);
+         give(src_orig);
+
+         self.norm.apply(src, dim);
+         for v in src.iter_mut() {
+             *v = v.clamp(-5.0, 5.0);
+         }
++        probe(src);
+     }
+ }
+
+@@ -835,6 +870,7 @@ impl ZapEncoder {
+         let d0 = self.d0;
+         e.chunks_exact_mut(d0).for_each(|r| add(r, lang_vec));
+
++        crate::trace::column(30, &e, d0);
+         // Pad to multiple of ds_max by repeating the last frame
+         let t_pad = tc.div_ceil(self.ds_max) * self.ds_max;
+         if t_pad > tc {
+@@ -847,13 +883,23 @@ impl ZapEncoder {
+
+         let left_chunks = if chunk_size > 0 { left_frames / chunk_size } else { 0 };
+         for st in &self.stacks {
++            if crate::trace::FULL.get() {
++                let first = &st.layers[0];
++                crate::trace::record(31, &[&[t_pad as f32, st.dim as f32, st.ds as f32,
++                    st.layers.len() as f32, first.attn.heads as f32, first.conv.is_some() as u8 as f32]]);
++            }
+             st.forward(&mut e, t_pad, d0, chunk_size, left_chunks);
++            crate::trace::column(33, &e, d0);
+         }
+
+         // Output downsample_by(out_ds) + truncate to ceil(tc / out_ds) + out_norm
+         let t_out = tc.div_ceil(self.out_ds);
+         let enc_dim = self.enc_dim;
+         e.truncate(t_out * enc_dim);
++        if crate::trace::FULL.get() {
++            let sums: Vec<_> = e.chunks_exact(enc_dim).map(crate::kernels::sum_sq).collect();
++            crate::trace::record(34, &[&[self.out_norm.scale, self.out_norm.eps2], &sums]);
++        }
+         self.out_norm.apply(&mut e, enc_dim);
+         (e, t_out)
+     }
+diff --git a/web/wasm/src/lib.rs b/web/wasm/src/lib.rs
+index 087e1f2..4ed6627 100644
+--- a/web/wasm/src/lib.rs
++++ b/web/wasm/src/lib.rs
+@@ -93,3 +93,9 @@ pub extern "C" fn tinyasr_trace_len() -> i32 {
+ pub extern "C" fn tinyasr_trace_clear() {
+     tinyasr::trace::clear();
+ }
++
++// Byte offset of the length-prefixed UTF-8 vocabulary in the loaded TZF pack.
++#[unsafe(no_mangle)]
++pub extern "C" fn tinyasr_trace_vocab() -> usize {
++    tinyasr::trace::VOCAB.get()
++}

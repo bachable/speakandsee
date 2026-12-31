@@ -1257,7 +1257,6 @@
   background: color-mix(in srgb, var(--paper) 25%, transparent);
 }
 .matrix i:last-child {
-  width: calc(100% / 144);
   min-width: 2px;
   height: 100%;
   border-block: 0;
@@ -1344,6 +1343,9 @@
   padding: 9px 11px;
   color: var(--muted);
 }
+.explorer .record + .record {
+  margin-left: 6px;
+}
 .explorer .record {
   background: var(--accent);
   color: var(--blue);
@@ -1424,7 +1426,11 @@
   border-radius: 50%;
   background: var(--tone);
 }
-@media (max-width: 1050px) {
+@media (max-width: 1160px) {
+  .explorer .record::after {
+    content: attr(data-code);
+    font-size: 12px;
+  }
   .source-action span {
     display: none;
   }
@@ -1452,7 +1458,11 @@
   .explorer h1 img {
     display: none;
   }
-  .explorer header:has([aria-label='Clear recording']) h1 img {
+  .explorer header:has(.record) h1 {
+    font-size: 0;
+    gap: 0;
+  }
+  .explorer header:has(.record) h1 img {
     display: block;
   }
 }

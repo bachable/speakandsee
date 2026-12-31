@@ -1,6 +1,7 @@
+import { languages } from '../languages'
 import { connect } from '../audio'
 import { overview } from './overview'
-import { DetailCache, sampleLimit } from './runtime'
+import { DetailCache, sampleLimit, type ExplorerLanguage } from './runtime'
 import type { Trace } from './trace'
 
 export type MicState = {
@@ -10,7 +11,7 @@ export type MicState = {
   lag?: number
 }
 
-export function microphone(update: (state: MicState) => void) {
+export function microphone(language: ExplorerLanguage, update: (state: MicState) => void) {
   const worker = new Worker(new URL('./live.worker.ts', import.meta.url), { type: 'module' })
   const input = new AbortController()
   const cache = new DetailCache()
@@ -65,7 +66,7 @@ export function microphone(update: (state: MicState) => void) {
     if (disposed) return
     try {
       if (m.type === 'ready') {
-        data = overview(m.vocab, detail)
+        data = overview(m.vocab, detail, language)
         update({ status: 'ready' })
       } else if (m.type === 'update') {
         const trace = data.append(m.batch, m.events, m.samples, m.ticks)
@@ -84,14 +85,16 @@ export function microphone(update: (state: MicState) => void) {
         fail(
           m.error?.includes('limit') || m.error?.includes('overflow')
             ? 'Trace memory limit reached. Try a shorter recording.'
-            : 'Couldn’t load or run the English model. Check your connection and try again.',
+            : 'Couldn’t load or run the ' +
+                languages[language].name +
+                ' model. Check your connection and try again.',
         )
       }
     } catch {
       fail('Incomplete model trace. Try recording again.')
     }
   }
-  worker.postMessage('load')
+  worker.postMessage({ type: 'load', language })
 
   function finish() {
     if (input.signal.aborted) return

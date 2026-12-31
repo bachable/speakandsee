@@ -42,6 +42,7 @@ if [[ ${1:-} == explorer || ${1:-} == live ]]; then
   git apply "$root/scripts/trace/numerics.patch"
   if [[ $1 == live ]]; then
     git apply "$root/scripts/trace/live.patch"
+    git apply "$root/scripts/trace/zapformer.patch"
     build_wasm live
     shasum -a 256 live.wasm
     mv live.wasm "$root/public/explorer/"

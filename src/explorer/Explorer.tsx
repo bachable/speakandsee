@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, BookOpen, FileAudio2, RotateCw, Info, X, Mic, Trash2 } from 'lucide-react'
-import { clamp, loadTrace, selection, type Trace, type TracedWord } from './trace'
+import { languages } from '../languages'
+import type { ExplorerLanguage } from './runtime'
+import { clamp, loadTrace, selection, wordKey, type Trace, type TracedWord } from './trace'
 import { Graph, type Stage } from './Graph'
 import { Details } from './Details'
 import { Timeline } from './Timeline'
@@ -8,8 +10,10 @@ import { Live } from './Live'
 import { audioURL, microphone, type MicState } from './microphone'
 import './explorer.css'
 
+type RecordingSource = ExplorerLanguage | false
+
 export default function Explorer({ theme }: { theme: ReactNode }) {
-  const [source, change] = useState({ mic: false, version: 0 })
+  const [source, change] = useState({ mic: false as RecordingSource, version: 0 })
   return (
     <Source
       key={source.version}
@@ -26,8 +30,8 @@ function Source({
   replace,
 }: {
   theme: ReactNode
-  mic: boolean
-  replace: (mic: boolean) => void
+  mic: RecordingSource
+  replace: (mic: RecordingSource) => void
 }) {
   const session = useRef<ReturnType<typeof microphone> | null>(null)
   const [state, update] = useState<MicState>({ status: 'loading' })
@@ -45,7 +49,7 @@ function Source({
   useEffect(() => {
     if (mic) {
       try {
-        session.current = microphone((next) => {
+        session.current = microphone(mic, (next) => {
           update(next)
           if (next.status === 'failed') setTrace(undefined)
           if (next.status === 'replay' && next.trace) {
@@ -92,7 +96,7 @@ function Source({
             onClick={() => info.current?.showModal()}
           >
             <FileAudio2 size={17} />
-            {mic ? 'Recording' : 'English sample'} <Info size={15} />
+            {mic ? languages[mic].name + ' recording' : 'English sample'} <Info size={15} />
           </button>
         )}
         {mic && (
@@ -106,17 +110,24 @@ function Source({
             <span>English sample</span>
           </button>
         )}
-        {(!mic || trace) && (
-          <button
-            className="source-action record"
-            aria-label={mic ? 'Record again' : 'Record in English'}
-            title={mic ? 'Replace recording' : 'Record in English'}
-            onClick={() => replace(true)}
-          >
-            <Mic size={17} />
-            <span>{mic ? 'Record again' : 'Record in English'}</span>
-          </button>
-        )}
+        {(!mic || trace) &&
+          (['en', 'vi'] as const).map((language) => {
+            const label =
+              mic === language ? 'Record again' : 'Record in ' + languages[language].name
+            return (
+              <button
+                key={language}
+                className="source-action record"
+                data-code={language.toUpperCase()}
+                aria-label={label}
+                title={label}
+                onClick={() => replace(language)}
+              >
+                <Mic size={17} />
+                <span>{label}</span>
+              </button>
+            )
+          })}
         {mic && trace && (
           <button
             className="source-action"
@@ -146,7 +157,7 @@ function Source({
         </button>
         {trace?.mic ? (
           <>
-            <h2>English microphone recording</h2>
+            <h2>{languages[trace.language].name} microphone recording</h2>
             <p>
               Audio stays in memory until you clear it, change sources or leave Explorer. Numerical
               details replay the original packets using {trace.mic.ticks} saved clock readings.
@@ -211,11 +222,12 @@ function Source({
         />
       ) : mic ? (
         <Live
+          language={mic}
           state={state}
           begin={() => session.current?.begin()}
           stop={() => session.current?.stop()}
           cancel={() => replace(false)}
-          retry={() => replace(true)}
+          retry={() => replace(mic)}
         />
       ) : (
         <div className="load-state" role="status">
@@ -257,8 +269,7 @@ function opening(trace: Trace) {
     if (trace.passes[i - 1].map[0] !== trace.passes[i].map[0]) continue
     const index = trace.words[i].findIndex((word, j) => {
       const before = trace.words[i - 1][j]
-      const normalize = (text: string) => text.toLowerCase().replace(/[^a-z0-9]/g, '')
-      return before && word.tokens.length && normalize(before.text) !== normalize(word.text)
+      return before && word.tokens.length && wordKey(before.text) !== wordKey(word.text)
     })
     if (index >= 0) return { first: i, startWord: index }
   }

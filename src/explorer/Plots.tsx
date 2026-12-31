@@ -1,5 +1,5 @@
 import { memo, useLayoutEffect, useRef } from 'react'
-import { clamp, type Trace } from './trace'
+import { attentionLayout, clamp, type Trace } from './trace'
 
 const colors = [
   [20, 24, 64],
@@ -31,7 +31,8 @@ export const Plot = memo(function Plot({ trace, start, end, kind, chunk = 0 }: P
     if (kind === 'mel' || kind === 'attention') {
       const spec = kind === 'mel'
       const first = Math.round(start * 100)
-      const w = (canvas.width = spec ? Math.max(1, Math.round(end * 100) - first) : 144)
+      const { keys, offset } = spec ? { keys: 0, offset: 0 } : attentionLayout(trace, chunk)
+      const w = (canvas.width = spec ? Math.max(1, Math.round(end * 100) - first) : keys)
       const h = (canvas.height = spec ? 80 : 16)
       const pixels = ctx.createImageData(w, h)
       for (let x = 0; x < w; x++)
@@ -39,12 +40,7 @@ export const Plot = memo(function Plot({ trace, start, end, kind, chunk = 0 }: P
           if (spec && (first + x) * 80 >= mel.length) continue
           const color = spec
             ? heat(mel[(first + x) * 80 + 79 - y])
-            : [
-                7,
-                152,
-                146,
-                255 * Math.min(1, Math.sqrt(attention[(chunk * 16 + y) * 144 + x] * 29)),
-              ]
+            : [7, 152, 146, 255 * Math.min(1, Math.sqrt(attention[offset + y * w + x] * 29))]
           pixels.data.set([...color.slice(0, 3), color[3] ?? 255], (y * w + x) * 4)
         }
       ctx.putImageData(pixels, 0, 0)

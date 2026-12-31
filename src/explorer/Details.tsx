@@ -11,13 +11,13 @@ import {
   Shrink,
 } from 'lucide-react'
 import { Preview, nodes, type Stage } from './Graph'
-import { seconds, span, type Selection } from './trace'
+import { seconds, span, type Trace, type Selection } from './trace'
 import { Inspect, Range, Readout, fmt } from './Instruments'
 import { Attention, Feature, Encoder } from './Acoustics'
 import { Beam, Greedy, Turns, piece } from './Decoding'
 import { diff, phrase } from '../recognition'
 
-export const steps: [Stage, string, string][] = [
+const steps: [Stage, string, string][] = [
   [
     'text',
     'A changing prediction',
@@ -69,6 +69,17 @@ export const steps: [Stage, string, string][] = [
     'During a pause, a separate model estimates whether the speaker has finished. The result helps decide when to commit the words.',
   ],
 ]
+export function stepDescription(stage: Stage, trace: Trace) {
+  if (trace.language === 'vi') {
+    if (stage === 'encoder')
+      return 'Four Zapformer stacks process sound at different time resolutions. Pairs of 256-channel rows form 512-channel outputs.'
+    if (stage === 'attention')
+      return 'Zapformer recomputes a sliding window. Inspect the last 16 queries and the keys each one can use.'
+    if (stage === 'turn')
+      return 'The Vietnamese model has no end-of-turn classifier. After speech, 40 quiet packets in a row (1.6 seconds) end a sentence. Stopping also finalizes the transcript.'
+  }
+  return steps.find(([id]) => id === stage)![2]
+}
 type Props = {
   s: Selection
   stage: Stage
@@ -138,7 +149,7 @@ function Comparison({ s, choosePass, play, pinned, pin }: ComparisonProps) {
                   Pass {n + 1}
                   <time>{seconds(p.at)}</time>
                 </small>
-                <strong>
+                <strong lang={trace.language}>
                   {part ? revised && n === Math.min(i, ref) ? <del>{part}</del> : part : 'No words'}
                 </strong>
               </button>
@@ -417,6 +428,20 @@ function Evidence({
         <p>No search before the first full-context pass.</p>
       )
     case 'turn':
+      if (trace.language === 'vi') {
+        const timeouts = trace.mic!.timeouts
+        return timeouts.length ? (
+          <>
+            {timeouts.map(({ at, quiet }) => (
+              <button key={at} className="turn-row" onClick={() => seek(at)}>
+                {seconds(at)} · {quiet} quiet packets
+              </button>
+            ))}
+          </>
+        ) : (
+          <p>No silence timeout occurred in this recording.</p>
+        )
+      }
       return trace.checks.length ? (
         <Turns {...{ s, seek, choosePass }} />
       ) : (
@@ -504,7 +529,7 @@ export function Details(props: Props) {
         <h2>{guided ? description[1] : title}</h2>
         {stage !== 'text' && (
           <>
-            <p>{description[2]}</p>
+            <p>{stepDescription(stage, trace)}</p>
             {stage !== 'attention' && (
               <div className={'large-preview ' + color}>
                 <Preview id={stage} s={s} />
@@ -525,7 +550,9 @@ export function Details(props: Props) {
                 : stage === 'audio'
                   ? 'original PCM'
                   : stage === 'turn'
-                    ? 'turn head'
+                    ? trace.language === 'vi'
+                      ? 'silence timeout'
+                      : 'turn head'
                     : 'Silero'}
             . Calculations marked derived or recomputed use these recorded values.
             {!s.followTime &&
@@ -543,7 +570,7 @@ export function Details(props: Props) {
         {word && token && (
           <div className="selection-info">
             <div>
-              <b>{word.text}</b>
+              <b lang={trace.language}>{word.text}</b>
               <small>
                 {span(word)} · Pass {passIndex + 1}
               </small>

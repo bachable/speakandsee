@@ -126,6 +126,7 @@ export function Preview({ s, id }: { s: Selection; id: Stage }) {
         <>No candidates</>
       )
     case 'turn':
+      if (trace.language === 'vi') return <>1.6 s timeout</>
       return (
         <div className="turns">
           {trace.turns.map((t, i) => (
@@ -140,7 +141,7 @@ export function Preview({ s, id }: { s: Selection; id: Stage }) {
         </div>
       )
     case 'text':
-      return <strong>{word?.text ?? '…'}</strong>
+      return <strong lang={trace.language}>{word?.text ?? '…'}</strong>
   }
 }
 function caption(id: Stage, s: Selection) {
@@ -148,7 +149,7 @@ function caption(id: Stage, s: Selection) {
   return {
     audio: '16 kHz · mono',
     mel: '80 bands · 10 ms',
-    attention: chunk ? '16 × 144' : 'Unavailable',
+    attention: chunk ? '16 × ' + (chunk.keys ?? 144) : 'Unavailable',
     greedy: !chunk
       ? 'Unavailable'
       : 'Chunk ' +
@@ -157,12 +158,15 @@ function caption(id: Stage, s: Selection) {
         chunk.tokens.length +
         (chunk.tokens.length === 1 ? ' token' : ' tokens'),
     context: pass ? pass.map.length + ' frames + pad' : 'No pass yet',
-    encoder: pass ? pass.rows + ' × 512' : '6 stacks',
+    encoder: pass ? pass.rows + ' × 512' : trace.language === 'vi' ? '4 stacks' : '6 stacks',
     beam: 'Beam width 4',
     vad: (trace.vad[vadIndex][0] * 100).toFixed(1) + '% speech',
-    turn: turn
-      ? seconds(turn.at) + ' · ' + (turn.p * 100).toFixed(1) + '%'
-      : trace.turns.length + (trace.turns.length === 1 ? ' check' : ' checks'),
+    turn:
+      trace.language === 'vi'
+        ? trace.mic!.timeouts.length + ' timeouts'
+        : turn
+          ? seconds(turn.at) + ' · ' + (turn.p * 100).toFixed(1) + '%'
+          : trace.turns.length + (trace.turns.length === 1 ? ' check' : ' checks'),
     text: word ? (trace.committed.includes(word) ? 'Committed' : 'Predicted') : 'No word yet',
   }[id]
 }
@@ -366,7 +370,12 @@ export function Graph({ s, stage, select, choosePass, chooseWord, running }: Gra
           </div>
           <div className="pass-words" ref={strip}>
             {words.map((w, i) => (
-              <button key={i} aria-pressed={w === word} onClick={() => chooseWord(i)}>
+              <button
+                lang={trace.language}
+                key={i}
+                aria-pressed={w === word}
+                onClick={() => chooseWord(i)}
+              >
                 {w.text}
               </button>
             ))}

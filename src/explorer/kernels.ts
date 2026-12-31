@@ -21,12 +21,15 @@ export function simdSoftmax(scores: number[]) {
   const f = Math.fround
   const max = Math.max(...scores)
   const lanes = Array(8).fill(0)
+  const end = scores.length - (scores.length % 8)
   const exps = scores.map((s, i) => {
     const y = fastExp(f(s - max))
-    lanes[i % 8] = f(lanes[i % 8] + y)
+    if (i < end) lanes[i % 8] = f(lanes[i % 8] + y)
     return y
   })
   const a = lanes.slice(0, 4).map((v, i) => f(v + lanes[i + 4]))
-  const inv = f(1 / f(f(a[0] + a[2]) + f(a[1] + a[3])))
+  let sum = f(f(a[0] + a[2]) + f(a[1] + a[3]))
+  for (let i = end; i < exps.length; i++) sum = f(sum + exps[i])
+  const inv = f(1 / sum)
   return exps.map((x) => f(x * inv))
 }

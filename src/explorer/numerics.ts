@@ -6,6 +6,7 @@ export type Slice = {
   activations: Rows
   keys: Float32Array
   queries: Rows
+  zapQueries?: Rows
   values: Float32Array
   greedy: Rows
   front: Rows
@@ -35,6 +36,7 @@ export function parseSlice(data: Float32Array): Slice {
     activations: tags[26],
     keys: tags[27]?.[0],
     queries: tags[28],
+    zapQueries: tags[53],
     values: tags[29]?.[0],
     greedy: tags[39] ?? [],
     front: tags[30],
@@ -56,8 +58,15 @@ export async function fetchSlice(trace: Trace, name: string, signal: AbortSignal
     const slice = parseSlice(await trace.mic.detail(name, signal))
     if (
       name.startsWith('chunk')
-        ? !slice.values || !slice.keys || slice.queries?.length !== 16 || !slice.spectra
-        : !slice.finals || !slice.edges || slice.stacks?.length !== 6
+        ? !slice.values ||
+          !slice.keys ||
+          slice.queries?.length !== 16 ||
+          !slice.spectra ||
+          slice.activations?.length !== 16 ||
+          (trace.language === 'vi' && slice.zapQueries?.length !== 16)
+        : !slice.finals ||
+          !slice.edges ||
+          slice.stacks?.length !== (trace.language === 'vi' ? 4 : 6)
     )
       throw Error('Incomplete replay')
     return slice
@@ -149,22 +158,52 @@ export function fourier(values: { value: number }[], bin: number) {
 export function projection(trace: Recording, slice: Slice, query: number, channel: number) {
   return {
     ...quantizedDot(trace.projection[channel], slice.activations[query]),
-    out: slice.queries[query][channel],
+    out: slice.zapQueries?.[query][channel + 2] ?? slice.queries[query][channel],
   }
 }
 
 export function quantizedDot(weights: number[], a: Float32Array) {
   const [bias, ...w] = weights
-  const x = a.subarray(3, 195),
-    codes = a.subarray(195),
-    shifted = w.slice(3)
-  const groups = w.slice(0, 3).map((sw, g) => {
+  // One scale per 64 input channels, then the shifted INT4 codes.
+  const count = w.length / 65
+  const x = a.subarray(count, w.length),
+    codes = a.subarray(w.length),
+    shifted = w.slice(count)
+  const groups = w.slice(0, count).map((sw, g) => {
     const start = g * 64,
       sx = a[g]
     const acc = dot(codes.subarray(start, start + 64), shifted.slice(start))
     return { sw, sx, acc, partial: acc * sx * sw }
   })
   return { bias, x, codes, shifted, groups, value: bias + sum(groups.map((g) => g.partial)) }
+}
+
+// In the pinned WASM build, gemm_attn_qk and gemm_attn_wv switch to
+// grouped INT8 products once both matrix dimensions reach 128 rows.
+function int8Dot(a: ArrayLike<number>, b: ArrayLike<number>, size: number) {
+  const f = Math.fround
+  function group(x: ArrayLike<number>, start: number, end: number) {
+    let max = 0
+    for (let i = start; i < end; i++) max = Math.max(max, Math.abs(x[i]))
+    const inv = max ? f(127 / max) : 0
+    return {
+      scale: f(max / 127),
+      code(i: number) {
+        const v = f(x[i] * inv)
+        return Math.trunc(f(v + (v >= 0 ? 0.5 : -0.5)))
+      },
+    }
+  }
+  let result = 0
+  for (let i = 0; i < a.length; i += size) {
+    const end = Math.min(i + size, a.length)
+    const x = group(a, i, end),
+      y = group(b, i, end)
+    let acc = 0
+    for (let j = i; j < end; j++) acc += x.code(j) * y.code(j)
+    result = f(result + f(acc * f(x.scale * y.scale)))
+  }
+  return result
 }
 
 export function attention(
@@ -176,15 +215,23 @@ export function attention(
 ) {
   const row = slice.queries[query],
     all = slice.keys
-  const q = row.subarray(0, 32),
-    pq = row.subarray(32, 36),
-    scores = row.subarray(36)
-  const k = all.subarray(144 + 32 * key, 144 + 32 * (key + 1))
-  const offset = 144 + 32 * 144 + 4 * (15 - query + key)
+  const bounds = slice.zapQueries?.[query]
+  const width = weights.length
+  const qd = bounds ? 48 : 32
+  const q = row.subarray(0, qd),
+    pq = row.subarray(qd, qd + 4),
+    scores = row.subarray(qd + 4)
+  // Zipformer stores a common history mask before K. Zapformer masks
+  // different window positions for each query, including future keys.
+  const base = bounds ? 0 : width
+  const k = all.subarray(base + qd * key, base + qd * (key + 1))
+  const offset = base + qd * width + 4 * (15 - query + key)
   const pos = all.subarray(offset, offset + 4)
-  const content = dot(q, k),
+  const int8 = !!bounds && width >= 128
+  const content = int8 ? int8Dot(q, k, 16) : dot(q, k),
     position = dot(pq, pos)
-  const masked = !!all[key]
+  const mask = Array.from(weights, (_, i) => (bounds ? i < bounds[0] || i >= bounds[1] : !!all[i]))
+  const masked = mask[key]
   const v = slice.values,
     d = v[0]
   const values = Array.from(weights, (_, i) => v[1 + i * d + channel])
@@ -195,13 +242,17 @@ export function attention(
     pos,
     content,
     position,
+    mask,
     masked,
     score: scores[key],
     scores,
     theoretical: Math.exp(scores[key] - logSumExp(scores)),
     values,
-    weighted: dot(weights, values),
-    out: v[1 + (144 + query) * d + channel],
+    int8,
+    weighted: int8 ? int8Dot(weights, values, 64) : dot(weights, values),
+    out: v[1 + (width + query) * d + channel],
+    mean: v[1 + (width + 16 + query) * d + channel],
+    gate: v[1 + (width + 32 + query) * d + channel],
   }
 }
 

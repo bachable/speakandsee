@@ -4,7 +4,7 @@ import { quantizedDot, history, joiner, lineage, logSumExp, sum, type Slice } fr
 import { clamp, seconds, type Selection, type Trace } from './trace'
 
 export const piece = (trace: Trace, id: number) =>
-  id === 0 ? 'Blank' : id === 12 ? 'EOU' : trace.vocab[id]
+  id === 0 ? 'Blank' : id === 12 && trace.language === 'en' ? 'EOU' : trace.vocab[id]
 const text = (trace: Trace, ids: number[]) =>
   ids
     .map((id) => piece(trace, id))
@@ -45,8 +45,8 @@ function Joiner({
         ]}
       />
       <p>
-        First eight joint channels. The model scores 1,056 tokens and five frame advances
-        separately.
+        First eight joint channels. The model scores {trace.ids.length.toLocaleString('en-US')}{' '}
+        tokens and five frame advances separately.
       </p>
       <Table
         labels={['Token', 'Logit', 'Derived log p']}
@@ -265,8 +265,10 @@ function Search({ s, slice }: Props) {
         <details>
           <summary>Completed paths</summary>
           <p>
-            Final winner #{slice.finals[0]} · log score {fmt(pass!.score)}. EOU is token 12,
-            separate from the pause classifier.
+            Final winner #{slice.finals[0]} · log score {fmt(pass!.score)}.{' '}
+            {trace.language === 'vi'
+              ? 'Token 12 is omitted from the display.'
+              : 'EOU is token 12, separate from the pause classifier.'}
           </p>
           <Table
             labels={['Last branch', 'Log score']}
@@ -381,8 +383,9 @@ export function Beam({ s, slice }: Props) {
               ]}
             />
             <p>
-              Only four of 5,279 legal pairs from this parent survive. The full sequence finishes at{' '}
-              {fmt(pass!.score)} after later steps and merges.
+              Only four of {(trace.ids.length * 5 - 1).toLocaleString('en-US')} legal pairs from
+              this parent survive. The full sequence finishes at {fmt(pass!.score)} after later
+              steps and merges.
             </p>
           </details>
           <Joiner key={key} trace={trace} row={row} id={token.id} jump={token.jump} />

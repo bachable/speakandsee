@@ -1,14 +1,21 @@
 import type { Recognition } from '../recognition'
-import { records, sampleLimit } from './runtime.ts'
+import { records, sampleLimit, type ExplorerLanguage } from './runtime.ts'
 import { tokenGroups, type Token, type Trace, type TracedWord } from './trace.ts'
 
 // Append each transferred drain once. The plots read views into fixed storage.
 // Pass and word ordinals come from Rust before filtering, never a text search.
-export function overview(vocab: string[], detail: NonNullable<Trace['mic']>['detail']) {
+export function overview(
+  vocab: string[],
+  detail: NonNullable<Trace['mic']>['detail'],
+  language: ExplorerLanguage = 'en',
+) {
   const pcm = new Float32Array(sampleLimit)
   const mel = new Float32Array((sampleLimit / 160 + 101) * 80)
-  const attention = new Float32Array(Math.ceil(mel.length / 80 / 32) * 16 * 144)
+  // Zapformer slides over at most 304 mel frames (148 padded encoder rows).
+  const maxKeys = language === 'vi' ? 148 : 144
+  const attention = new Float32Array(Math.ceil(mel.length / 80 / 32) * 16 * maxKeys)
   const trace: Trace = {
+    language,
     passes: [],
     words: [],
     events: [],
@@ -28,7 +35,7 @@ export function overview(vocab: string[], detail: NonNullable<Trace['mic']>['det
     mel,
     attention,
     duration: 0,
-    mic: { ticks: 0, deferred: 0, detail },
+    mic: { timeouts: [], ticks: 0, deferred: 0, detail },
   }
   const origins: Map<number, TracedWord>[] = []
   const decoder = new TextDecoder()
@@ -62,7 +69,7 @@ export function overview(vocab: string[], detail: NonNullable<Trace['mic']>['det
           features += row.length - 1
           break
         case 3:
-          trace.chunks.push({ at, tokens: [] })
+          trace.chunks.push({ at, offset: weights, tokens: [] })
           break
         case 4:
           trace.passes.push({
@@ -105,10 +112,15 @@ export function overview(vocab: string[], detail: NonNullable<Trace['mic']>['det
         case 20:
           trace.chunks.at(-1)!.tokens.push([row[0], row[1], row[2]])
           break
-        case 21:
+        case 21: {
+          const chunk = trace.chunks.at(-1)!
+          chunk.keys ??= row.length
+          if (!row.length || row.length !== chunk.keys || row.length > maxKeys)
+            throw Error('Invalid attention width')
           attention.set(row, weights)
           weights += row.length
           break
+        }
         case 22:
           trace.window = [...row]
           break
@@ -196,11 +208,15 @@ export function overview(vocab: string[], detail: NonNullable<Trace['mic']>['det
         case 51:
           trace.mic!.deferred++
           break
+        case 52:
+          trace.mic!.timeouts.push({ at, quiet: row[1] })
+          break
         default:
           throw Error('Unexpected trace tag ' + tag)
       }
     }
-    if (commit !== commits.length || weights !== trace.chunks.length * 16 * 144)
+    const last = trace.chunks.at(-1)
+    if (commit !== commits.length || (last && weights !== last.offset! + 16 * last.keys!))
       throw Error('Incomplete overview')
     return {
       ...trace,

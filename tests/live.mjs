@@ -5,6 +5,9 @@ import { mkdirSync } from 'node:fs'
 import assert from 'node:assert/strict'
 
 const platform = process.env.BROWSER || 'chrome'
+const vietnamese = process.env.LANGUAGE === 'vi'
+const sample = vietnamese ? '/sample-vi.wav' : '/sample.wav'
+const record = vietnamese ? 'Record in Vietnamese' : 'Record in English'
 const browser =
   platform === 'chrome'
     ? await chromium.launch({
@@ -12,7 +15,7 @@ const browser =
         args: [
           '--use-fake-device-for-media-stream',
           '--use-fake-ui-for-media-stream',
-          '--use-file-for-fake-audio-capture=' + resolve('public/sample.wav'),
+          '--use-file-for-fake-audio-capture=' + resolve('public' + sample),
         ],
       })
     : await { firefox, webkit }[platform].launch()
@@ -35,62 +38,68 @@ try {
   page.on('console', (m) => {
     if (m.type() === 'error') console.error(m.text())
   })
-  await page.addInitScript((native) => {
-    window.tracks = []
-    window.contexts = []
-    window.revoked = []
-    const revoke = URL.revokeObjectURL
-    URL.revokeObjectURL = (url) => {
-      window.revoked.push(url)
-      revoke.call(URL, url)
-    }
-    const Original = window.AudioContext
-    window.AudioContext = class extends Original {
-      constructor(...args) {
-        super(...args)
-        window.contexts.push(this)
+  await page.addInitScript(
+    ({ native, sample }) => {
+      window.tracks = []
+      window.contexts = []
+      window.revoked = []
+      const revoke = URL.revokeObjectURL
+      URL.revokeObjectURL = (url) => {
+        window.revoked.push(url)
+        revoke.call(URL, url)
       }
-    }
-    const original = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices)
-    navigator.mediaDevices.getUserMedia = async (constraints) => {
-      if (window.mode === 'deny') throw new DOMException('Denied', 'NotAllowedError')
-      let stream
-      if (native && !window.mode) stream = await original(constraints)
-      else {
-        const ctx = new Original()
-        await ctx.resume()
-        const out = ctx.createMediaStreamDestination()
-        stream = out.stream
-        if (!window.mode) {
-          const src = ctx.createBufferSource()
-          src.buffer = await ctx.decodeAudioData(await (await fetch('/sample.wav')).arrayBuffer())
-          src.connect(out)
-          src.start()
-        } else {
-          const silence = ctx.createConstantSource()
-          silence.offset.value = 0
-          silence.connect(out)
-          silence.start()
-        }
-        const track = stream.getTracks()[0],
-          stop = track.stop.bind(track)
-        track.stop = () => {
-          stop()
-          if (ctx.state !== 'closed') ctx.close()
+      const Original = window.AudioContext
+      window.AudioContext = class extends Original {
+        constructor(...args) {
+          super(...args)
+          window.contexts.push(this)
         }
       }
-      window.tracks.push(...stream.getTracks())
-      if (window.mode === 'pending') await new Promise((resolve) => (window.release = resolve))
-      return stream
-    }
-  }, platform === 'chrome')
+      const original = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices)
+      navigator.mediaDevices.getUserMedia = async (constraints) => {
+        if (window.mode === 'deny') throw new DOMException('Denied', 'NotAllowedError')
+        let stream
+        if (native && !window.mode) stream = await original(constraints)
+        else {
+          const ctx = new Original()
+          await ctx.resume()
+          const out = ctx.createMediaStreamDestination()
+          stream = out.stream
+          if (!window.mode) {
+            const src = ctx.createBufferSource()
+            src.buffer = await ctx.decodeAudioData(await (await fetch(sample)).arrayBuffer())
+            src.connect(out)
+            src.start()
+          } else {
+            const silence = ctx.createConstantSource()
+            silence.offset.value = 0
+            silence.connect(out)
+            silence.start()
+          }
+          const track = stream.getTracks()[0],
+            stop = track.stop.bind(track)
+          track.stop = () => {
+            stop()
+            if (ctx.state !== 'closed') ctx.close()
+          }
+        }
+        window.tracks.push(...stream.getTracks())
+        if (window.mode === 'pending') await new Promise((resolve) => (window.release = resolve))
+        return stream
+      }
+    },
+    { native: platform === 'chrome', sample },
+  )
   const button = (name) => page.getByRole('button', { name, exact: true })
   const click = (name) => button(name).click()
   const shot = (what) =>
-    page.screenshot({ path: 'test-results/' + platform + '-mic-' + what + '.png', fullPage: true })
+    page.screenshot({
+      path: 'test-results/' + platform + (vietnamese ? '-vi' : '') + '-mic-' + what + '.png',
+      fullPage: true,
+    })
   const begin = async (mode = '') => {
     await page.evaluate((m) => (window.mode = m), mode)
-    await page.getByRole('button', { name: /^Record (in English|again)$/ }).click()
+    await click((await button('Record again').count()) ? 'Record again' : record)
     await page
       .getByText(/60 seconds/)
       .first()
@@ -105,6 +114,11 @@ try {
     )
   await page.goto(url + '#/explorer')
   await button('Play English sample').waitFor()
+  await page.setViewportSize({ width: 375, height: 812 })
+  await button(record).waitFor()
+  assert(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth))
+  await page.setViewportSize({ width: 1280, height: 800 })
+  assert(!requests.some(([, where]) => where.endsWith('.tzf.gz')))
   if (process.env.LIMIT)
     await page.evaluate(() => {
       window.maxQueue = 0
@@ -124,6 +138,11 @@ try {
     () => document.querySelector('.live-text strong')?.textContent.length > 0,
   )
   await page.waitForTimeout(3000)
+  if (vietnamese) {
+    await page.locator('.live-text[lang=vi]').waitFor()
+    assert(requests.some(([, where]) => where.endsWith('/vi.tzf.gz')))
+    assert(!requests.some(([, where]) => where.endsWith('/en-ru-uk.tzf.gz')))
+  }
   await shot('live')
   console.log(
     platform,
@@ -185,14 +204,48 @@ try {
     await slider.press('End')
     await click('Beam search')
     await click('Attention')
+    if (vietnamese) {
+      await page.getByText('All 148 weights').waitFor()
+      await page.getByText('Weighted values').click()
+      await page.getByText('INT8 sum over 148 keys').waitFor()
+      await page.getByText('Derived gated output').waitFor()
+    }
     await slider.press('Home')
     await page.getByText(/Scores and softmax/).waitFor()
+    if (vietnamese) {
+      await page.getByText('All 20 weights').waitFor()
+      const key = page.getByRole('slider', { name: 'Key', exact: true })
+      assert.equal(await key.getAttribute('max'), '19')
+      await key.press('End')
+      await page.getByText('Scores and softmax').click()
+      await page.getByText(/Query 8 is row 12 of 20/).waitFor()
+      await page.getByText('Quantized query projection').click()
+      await page.getByText(/256 channels/).waitFor()
+      const channel = page.getByRole('slider', { name: 'Output channel' })
+      await channel.press('End')
+      assert.equal(await channel.inputValue(), '47')
+    }
     await click('Log-mel')
     await page.getByText('Feature calculation').waitFor()
     await click('Open final transcript')
+    if (vietnamese)
+      assert.match(await page.locator('.sentence[lang=vi]').innerText(), /đến|thăm|vùng|Bắc|Cực/i)
     await page.locator('.sentence button').first().click()
+    if (vietnamese) {
+      await click('Encoder')
+      await page.getByText('Four Zapformer stacks', { exact: true }).click()
+      await click('Stack 3')
+      await page.getByText('Causal norm and clamp').waitFor()
+      await page.getByText(/Combine rows into frame/).click()
+      await page.getByText('Derived channel 0').waitFor()
+      await shot('encoder')
+    }
     await click('Beam search')
     await page.getByText(/Beam merges/).waitFor()
+    if (vietnamese) {
+      await page.getByText('Joiner and both logit vectors').click()
+      await page.getByText(/2,080 tokens/).waitFor()
+    }
     await click('Use dark theme')
     await page.setViewportSize({ width: 375, height: 812 })
     assert(await page.evaluate(() => document.documentElement.scrollWidth === innerWidth))
@@ -206,7 +259,11 @@ try {
     await button('Play recording').waitFor()
     await page.getByText(/No speech detected/).waitFor()
     await click('End of turn')
-    await page.getByText('No end-of-turn check ran.').waitFor()
+    await page
+      .getByText(
+        vietnamese ? 'No silence timeout occurred in this recording.' : 'No end-of-turn check ran.',
+      )
+      .waitFor()
     await clean()
     await begin('deny')
     await page.getByRole('alert').waitFor()

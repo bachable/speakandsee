@@ -234,7 +234,7 @@ export function Timeline({
                 <i className="token-frame" style={{ left: pos(frame * 0.04) }} />
               )}
             </div>
-            <div className="final-words">
+            <div className="final-words" lang={trace.language}>
               {trace.committed.map((w, i) => {
                 const next = Math.max(w.start + 0.001, trace.committed[i + 1]?.start ?? duration)
                 return (
@@ -266,7 +266,7 @@ export function Timeline({
             ? 'Choose a word to inspect its prediction.'
             : 'No words were committed.'}
         </p>
-        <div className="sentence">
+        <div className="sentence" lang={trace.language}>
           {trace.committed.map((w, j) => (
             <button
               key={j}

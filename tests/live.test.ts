@@ -4,7 +4,9 @@ import { readFileSync } from 'node:fs'
 import { gunzipSync } from 'node:zlib'
 import { runtime, replay, DetailCache, detailLimit, type Tape } from '../src/explorer/runtime.ts'
 import { overview } from '../src/explorer/overview.ts'
-import { parseSlice } from '../src/explorer/numerics.ts'
+import { attentionLayout, wordKey } from '../src/explorer/trace.ts'
+import { simdSoftmax } from '../src/explorer/kernels.ts'
+import { attention, projection, sum, joiner, parseSlice } from '../src/explorer/numerics.ts'
 
 test('detail cache evicts by bytes and recency', () => {
   const cache = new DetailCache()
@@ -27,16 +29,25 @@ const pcm = Float32Array.from(
   (n) => n / 32768,
 )
 
-function record(audio: Float32Array, clock: () => number) {
+function record(
+  audio: Float32Array,
+  clock: () => number,
+  engineStart = start,
+  language: 'en' | 'vi' = 'en',
+) {
   const tape: Tape = { ticks: [], packets: [] }
-  const engine = start(() => {
+  const engine = engineStart(() => {
     const t = clock()
     tape.ticks.push(t)
     return t
   }, 3)
-  const data = overview(json.vocab, async () => {
-    throw Error()
-  })
+  const data = overview(
+    engineStart.vocab,
+    async () => {
+      throw Error()
+    },
+    language,
+  )
   data.pcm.set(audio)
   try {
     for (let i = 0; ; i += 640) {
@@ -100,4 +111,68 @@ test('silence, partial packet and forced streaming fallback', () => {
   assert.ok(slow.trace.mic!.skippedAt)
   assert.ok(slow.trace.mic!.deferred)
   assert.equal([...replay(stock, slow.tape, slow.tape.packets.length - 1, 0, 0)].length, 102)
+})
+
+test('Vietnamese microphone replay matches TinyASR and traces Zapformer windows and full passes', () => {
+  const viModel = gunzipSync(read('engine/vi.tzf.gz'))
+  const vi = runtime(read('explorer/live.wasm'), viModel, vad, 'vi')
+  const reference = runtime(read('engine/tinyasr.wasm'), viModel, vad, 'vi')
+  const samples = new Int16Array(read('sample-vi.wav').buffer, 78, 175680)
+  const audio = new Float32Array(samples.length + 2 * 16000)
+  audio.set(Float32Array.from(samples, (x) => x / 32768))
+  const { trace, tape } = record(audio, () => 0, vi, 'vi')
+  const { packets } = tape
+  assert.equal([...replay(reference, tape, packets.length - 1, 0, 0)].length, packets.length)
+  assert.equal(trace.language, 'vi')
+  assert.match(trace.committed.map((w) => w.text).join(' '), /Nếu đến thăm vùng Bắc Cực/)
+  assert.equal(wordKey('ĐẾN!'.normalize('NFD')), wordKey('đến'))
+  assert.notEqual(wordKey('má'), wordKey('ma'))
+  assert.equal(trace.checks.length, 0)
+  assert.equal(trace.mic!.timeouts[0]?.quiet, 40)
+  assert.equal(trace.ids.length, 2080)
+  assert.equal(trace.projection.length, 48)
+  const detail = (mode: number, target: number, at: number) => {
+    const until = Math.round((at * 16000) / 640) - 1
+    return parseSlice(
+      Float32Array.from([...replay(vi, tape, until, mode, target)].flatMap((b) => [...b])),
+    )
+  }
+  const close = (x: number, y: number) => assert.ok(Math.abs(x - y) < 0.0001, x + ' vs ' + y)
+  for (const [chunk, width] of [
+    [0, 20],
+    [9, 148],
+  ]) {
+    const { keys, offset } = attentionLayout(trace, chunk)
+    assert.equal(keys, width)
+    const slice = detail(5, chunk, trace.chunks[chunk].at)
+    for (const q of [0, 8, 15]) {
+      const weights = trace.attention.subarray(offset + q * keys, offset + (q + 1) * keys)
+      const p = projection(trace, slice, q, 47)
+      assert.equal(p.x.length, 256)
+      close(p.value, p.out)
+      close(sum(weights), 1)
+      const a = attention(slice, weights, q, keys - 1, 63)
+      assert.equal(a.int8, width >= 128)
+      assert.equal(a.masked, q < 12)
+      assert.equal(a.masked, a.score === -1000)
+      close(a.weighted, a.out)
+      const peak = attention(slice, weights, q, weights.indexOf(Math.max(...weights)), 0)
+      assert.equal(peak.masked, false)
+      close(peak.content + peak.position, peak.score)
+      const softmax = simdSoftmax([...a.scores])
+      weights.forEach((v, i) => assert.equal(v, softmax[i]))
+    }
+  }
+  const pass = trace.passes[5]
+  const slice = detail(4, 5, pass.at)
+  assert.deepEqual(
+    slice.stacks.map((r) => r[3]),
+    [3, 4, 12, 4],
+  )
+  assert.equal(slice.layers.length, 137)
+  assert.equal(joiner(slice.parents[0]).logits.length, 2080)
+  for (const { frame, channels } of pass.tokens) {
+    const scale = slice.down[0] / Math.sqrt(slice.down[2 + frame] / 512 + slice.down[1])
+    close(slice.outputs[3][2 * frame] * scale, channels[0])
+  }
 })
