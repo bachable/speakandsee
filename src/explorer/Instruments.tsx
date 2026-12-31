@@ -12,9 +12,11 @@ export function Inspect({
   children: (slice: Slice) => ReactNode
 }) {
   const name = stream ? 'chunk' + s.chunkIndex : 'pass' + s.passIndex
+  const [cancelled, cancel] = useState<string>()
   const [attempt, retry] = useState(0)
-  const [result, set] = useState<{ name: string; data?: Slice }>()
+  const [result, set] = useState<{ name: string; data?: Slice; error?: string }>()
   useEffect(() => {
+    if (cancelled === name) return
     const controller = new AbortController()
     const { signal } = controller
     const timer = setTimeout(
@@ -23,8 +25,8 @@ export function Inspect({
           .then((data) => {
             if (!signal.aborted) set({ name, data })
           })
-          .catch(() => {
-            if (!signal.aborted) set({ name })
+          .catch((e) => {
+            if (!signal.aborted) set({ name, error: String(e) })
           })
       },
       s.followTime ? 90 : 0,
@@ -33,12 +35,27 @@ export function Inspect({
       clearTimeout(timer)
       controller.abort()
     }
-  }, [s.trace, name, s.followTime, attempt])
-  if (result?.name !== name) return <p role="status">Loading recorded values…</p>
+  }, [s.trace, name, s.followTime, attempt, cancelled])
+  useEffect(() => cancel(undefined), [name])
+  if (cancelled === name)
+    return (
+      <p role="status">
+        Replay cancelled. <button onClick={() => cancel(undefined)}>Retry</button>
+      </p>
+    )
+  if (result?.name !== name)
+    return (
+      <p role="status">
+        {s.trace.mic ? 'Replaying recorded audio and clock…' : 'Loading recorded values…'}{' '}
+        {s.trace.mic && <button onClick={() => cancel(name)}>Cancel replay</button>}
+      </p>
+    )
   if (!result.data)
     return (
       <p role="status">
-        Numerical trace unavailable.{' '}
+        {result.error?.match(/clock|event mismatch/i)
+          ? 'Replay diverged from the recorded clock or events.'
+          : 'Numerical trace unavailable.'}{' '}
         <button
           onClick={() => {
             set(undefined)

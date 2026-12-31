@@ -9,14 +9,26 @@ export async function connect(
   send: (data: Float32Array | 'end') => void,
   ended: () => void,
 ) {
+  signal.throwIfAborted()
   const ctx = new AudioContext()
   let stream: MediaStream | undefined, player: AudioBufferSourceNode | undefined
   let node: AudioWorkletNode | undefined
+  let closed = false
+  function stopTracks() {
+    stream?.getTracks().forEach((track) => {
+      track.onended = null
+      track.stop()
+    })
+    stream = undefined
+  }
   function close() {
-    stream?.getTracks().forEach((track) => track.stop())
+    // Permission may resolve with a new stream after the context was closed.
+    stopTracks()
+    if (closed) return
+    closed = true
     if (player) player.onended = null
     node?.port.close()
-    if (ctx.state !== 'closed') void ctx.close()
+    if (ctx.state !== 'closed') void ctx.close().catch(() => {})
   }
   signal.addEventListener('abort', close, { once: true })
   try {
@@ -50,7 +62,7 @@ export async function connect(
         player.onended = null
         player.stop()
       }
-      stream?.getTracks().forEach((track) => track.stop())
+      stopTracks()
       node?.port.postMessage('flush')
     }
   } catch (e) {

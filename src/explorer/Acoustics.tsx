@@ -38,7 +38,7 @@ export function Feature({ s, slice, band }: { band: number } & Props) {
                 ? 'Zero padding'
                 : 'PCM ' + sample.index,
           ],
-          ['PCM ÷ 32768', fmt(sample.pcm / 32768)],
+          [s.trace.mic ? 'Float32 PCM' : 'PCM ÷ 32768', fmt(sample.pcm / 32768)],
           ['Captured mean', fmt(mean)],
           ['Subtract mean', fmt(sample.centered)],
           ['Pre-emphasis', fmt(sample.emphasized)],

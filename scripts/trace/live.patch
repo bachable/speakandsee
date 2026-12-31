@@ -1,0 +1,266 @@
+diff --git a/src/fbank.rs b/src/fbank.rs
+index 17a36b9..32fb6b9 100644
+--- a/src/fbank.rs
++++ b/src/fbank.rs
+@@ -135,7 +135,7 @@ impl Fbank {
+                     crate::trace::record(23, &[&[m.first as f32], &m.w]);
+                 }
+             }
+-            crate::trace::record(24, &[&[i as f32, mean], &pow]);
++            if crate::trace::chunk_detail(i / 32) { crate::trace::record(24, &[&[mean], &pow]); }
+         }
+     }
+
+diff --git a/src/model.rs b/src/model.rs
+index c557f87..b2128f7 100644
+--- a/src/model.rs
++++ b/src/model.rs
+@@ -597,8 +597,8 @@ impl AttnWeights {
+     fn apply(&self, x: &[f32], t: usize, keys: Option<&mut Vec<f32>>, left: usize, masked: &[bool], pe: &[f32]) -> Vec<f32> {
+         let (h, qd, pd) = (self.heads, self.qd, self.pd);
+         let inspect = crate::trace::FIRST_LAYER.replace(false) && t == 16 && left == 128 && qd == 32 && pd == 4;
+-        crate::trace::PROJECT.set(inspect);
+-        crate::trace::VALUE.set(inspect);
++        crate::trace::PROJECT.set(inspect && (crate::trace::CHUNK.get() == 0 || crate::trace::chunk_detail(crate::trace::CHUNK.get())));
++        crate::trace::VALUE.set(inspect && crate::trace::chunk_detail(crate::trace::CHUNK.get()));
+         let y = self.in_proj.apply(x, t);
+         let w = y.len() / t;
+         crate::trace::PROJECT.set(false);
+@@ -612,7 +612,7 @@ impl AttnWeights {
+         // projected encodings of relative positions -(left + t - 1) ..= t - 1
+         let np = left + 2 * t - 1;
+         let p = self.pos.apply(pe, np);
+-        if inspect {
++        if inspect && crate::trace::chunk_detail(crate::trace::CHUNK.get()) {
+             let keys: Vec<_> = k.chunks_exact(qdim).flat_map(|r| r[..qd].iter().copied()).collect();
+             let pos: Vec<_> = p.chunks_exact(h * pd).flat_map(|r| r[..pd].iter().copied()).collect();
+             let mask: Vec<_> = masked.iter().map(|&v| v as u8 as f32).collect();
+@@ -1344,7 +1344,7 @@ const TDT_MAX_SYM: usize = 5;
+ #[derive(Clone)]
+ pub struct Hyp {
+     // Follow the same representative history as toks when the beam merges paths.
+-    decisions: Vec<([f32; 14], alloc::sync::Arc<Vec<f32>>)>,
++    decisions: Vec<([f32; 14], Option<alloc::sync::Arc<Vec<f32>>>)>,
+     // One-based expansion ID within this search. Zero is the root.
+     edge: usize,
+     dec: Decoding,
+@@ -2315,7 +2315,7 @@ impl Model {
+                     }
+                     cur.swap(j, best);
+                 }
+-                if cur.len() > keep {
++                if crate::trace::pass_detail() && cur.len() > keep {
+                     let scores: Vec<_> = cur.iter().flat_map(|h| [h.edge as f32, h.logp]).collect();
+                     crate::trace::record(37, &[&[i as f32, _round as f32, keep as f32], &scores]);
+                 }
+@@ -2371,11 +2371,11 @@ impl Model {
+                     }
+                     // Share logits across the children of one expansion.
+                     let jd = self.joiner.enc.n();
+-                    let joint = alloc::sync::Arc::new([
++                    let joint = crate::trace::pass_detail().then(|| alloc::sync::Arc::new([
+                         &[hy.logp, _round as f32, hi as f32][..],
+                         &ep[i*jd..i*jd+8], &hy.dec.out[..8], &hrows[hi*jd..hi*jd+8],
+                         &ldall[hi*dn..(hi+1)*dn], &lgall[hi*vn..(hi+1)*vn],
+-                    ].concat());
++                    ].concat()));
+                     for &(score, k, d) in &cand {
+                         let id = ids[k];
+                         let mut nh = hy.clone();
+@@ -2430,7 +2430,7 @@ impl Model {
+             crate::trace::record(41, &[&[h.edge as f32], &finals]);
+             crate::trace::record(18, &[&[t as f32, h.logp]]);
+             for (tok, (step, joint)) in h.toks.iter().zip(&h.decisions) {
+-                crate::trace::record(35, &[joint]);
++                if let Some(row) = joint { crate::trace::record(35, &[row]); }
+                 let start = tok.frame as usize * 512;
+                 crate::trace::record(19, &[&[tok.id as f32, tok.frame as f32], step, &enc[start..start+64]]);
+             }
+@@ -2705,6 +2705,7 @@ impl<'m> Stream<'m> {
+         let (win, step) = (self.window(), 2 * self.m.chunk);
+         while self.chunks * step + win <= self.nfeat {
+             let s = self.chunks * step - self.feat0;
++            crate::trace::CHUNK.set(self.chunks);
+             crate::trace::record(3, &[&[self.chunks as f32]]);
+             crate::trace::STREAM.set(true);
+             crate::trace::FIRST_LAYER.set(true);
+diff --git a/src/session.rs b/src/session.rs
+index b4a71aa..c70942e 100644
+--- a/src/session.rs
++++ b/src/session.rs
+@@ -367,7 +367,9 @@ impl<'m> Session<'m> {
+         // the search on this thread: other threads sleep through its small steps (fewer cycles, a few ms later);
+         // in low_cpu mode, mid-sentence live refreshes use greedy (beam 1), while sentence-end / finish use opt.beam
+         let beam = if self.opt.low_cpu && !final_pass { 1 } else { self.opt.beam };
+-        crate::trace::FULL.set(true);
++        let pass = crate::trace::PASS.get() + 1;
++        crate::trace::PASS.set(pass);
++        crate::trace::FULL.set(crate::trace::pass_detail());
+         let tk = self.m.asr.full(&x, self.lang, beam, true, self.ctx_graph.as_ref());
+         crate::trace::FULL.set(false);
+         if crate::trace::live() {
+@@ -382,6 +384,7 @@ impl<'m> Session<'m> {
+         if !self.skip_stream && x.len() >= SR as usize {
+             let rtf = secs / (x.len() as f64 / SR as f64);
+             if rtf > 0.45 {
++                crate::trace::record(50, &[&[self.pos as f32]]);
+                 self.skip_stream = true;
+                 self.stoks.clear();
+             }
+@@ -390,7 +393,8 @@ impl<'m> Session<'m> {
+         self.gap = mult * secs * SR as f64;
+         // output frames are 40 ms = one input frame: back to the original timeline
+         let tk: Vec<Token> = tk.iter().map(|t| Token { frame: map[(t.frame as usize).min(map.len() - 1)] as u32, ..*t }).collect();
+-        let all = words(&self.m.asr.pieces, &tk, 0.0);
++        let mut all = words(&self.m.asr.pieces, &tk, 0.0);
++        for (i, w) in all.iter_mut().enumerate() { w.origin = (pass, i); }
+         let prev = core::mem::take(&mut self.open);
+         // the left context's own words are dropped
+         let o0 = self.open0 as f64 / SR as f64 - 0.02;
+@@ -414,6 +418,12 @@ impl<'m> Session<'m> {
+         self.sure = open.iter().filter(|w| near(w, &prev)).cloned().collect();
+         let ends = open.iter().filter(|w| is_end(&w.w, &self.m.asr.langs[self.lang])).map(|w| (w.te, norm(&w.w))).collect();
+         self.prev_ends = core::mem::replace(&mut self.open_ends, ends);
++        if crate::trace::overview() {
++            for (w, shown) in open.iter().zip(self.cap_first(&open)) {
++                let text: Vec<_> = shown.text.bytes().map(|b| b as f32).collect();
++                crate::trace::record(48, &[&[w.origin.0 as f32, w.origin.1 as f32, shown.start, shown.end], &text]);
++            }
++        }
+         self.open = open;
+         self.full_at = b * FR;
+         self.full_dirty = false;
+@@ -438,6 +448,9 @@ impl<'m> Session<'m> {
+         if self.m.para.is_some() {
+             self.committed.push(words.clone());
+         }
++        for w in &self.open[..n] {
++            crate::trace::record(49, &[&[w.origin.0 as f32, w.origin.1 as f32]]);
++        }
+         self.ev.push(Event::Commit(words));
+         self.ended = is_end(&self.open[n - 1].w, &self.m.asr.langs[self.lang]);
+         let start = n.saturating_sub(3);
+@@ -543,6 +556,7 @@ impl<'m> Session<'m> {
+                 // if streaming alone takes >55% of real time over >= 1 s of audio, we can't keep up running both
+                 // passes: drop streaming and rely on the full-context second pass directly
+                 if self.stream_aud >= SR && self.stream_secs / (self.stream_aud as f64 / SR as f64) > 0.55 {
++                    crate::trace::record(50, &[&[self.pos as f32]]);
+                     self.skip_stream = true;
+                     self.stoks.clear();
+                 }
+@@ -613,6 +627,7 @@ impl<'m> Session<'m> {
+                     self.end_sentence();
+                 }
+             } else if q == if head { 75 } else { 40 } {
++                crate::trace::record(47, &[&[self.pos as f32, 1.]]);
+                 self.end_sentence();
+             }
+             self.quiet = q - 1;
+@@ -636,6 +651,10 @@ impl<'m> Session<'m> {
+         {
+             self.redecode(false);
+         }
++        if self.full_dirty && !onset && (self.quiet >= PAUSE || self.pos - self.full_at >= refresh)
++            && ((self.pos - self.full_at) as f64) < self.gap {
++            crate::trace::record(51, &[&[self.pos as f32]]);
++        }
+         self.display();
+     }
+ }
+diff --git a/src/text.rs b/src/text.rs
+index 6359e55..1e365ff 100644
+--- a/src/text.rs
++++ b/src/text.rs
+@@ -13,6 +13,8 @@ use crate::model::{LangInfo, Token, Units};
+ /// it (a unit inside a word).
+ #[derive(Clone, Debug, Default)]
+ pub struct W {
++    // One-based pass and word index before display filtering. Zero pass denotes stream.
++    pub origin: (usize, usize),
+     pub w: String,
+     pub t: f64,
+     pub te: f64,
+@@ -41,7 +43,7 @@ pub fn words(pieces: &[String], tk: &[Token], t0: f64) -> Vec<W> {
+                 }
+                 last.lp = k.logp;
+             }
+-            _ => out.push(W { w: p.replace('▁', ""), t, te: t, tw: t, lp: k.logp, ts: alloc::vec![(0, t)], join: false }),
++            _ => out.push(W { origin: (0, 0), w: p.replace('▁', ""), t, te: t, tw: t, lp: k.logp, ts: alloc::vec![(0, t)], join: false }),
+         }
+     }
+     out.retain(|w| !w.w.is_empty());
+@@ -124,7 +126,7 @@ fn khmer_units(ws: Vec<W>) -> Vec<W> {
+             let (b0, b1) = (ch[x].0, ch[y - 1].0);
+             let end = if y < ch.len() { ch[y].0 } else { w.w.len() };
+             let (t, te) = (time(b0), time(b1));
+-            out.push(W { w: w.w[b0..end].into(), t, te, tw: te, lp: w.lp, ts: alloc::vec![(0, t)], join: k > 0 || w.join });
++            out.push(W { origin: w.origin, w: w.w[b0..end].into(), t, te, tw: te, lp: w.lp, ts: alloc::vec![(0, t)], join: k > 0 || w.join });
+         }
+     }
+     out
+@@ -160,7 +162,7 @@ fn char_units(w: W, out: &mut Vec<W>) {
+         let (b0, b1) = (ch[x].0, ch[y - 1].0);
+         let end = if y < ch.len() { ch[y].0 } else { w.w.len() };
+         let (t, te) = (time(b0), time(b1));
+-        out.push(W { w: w.w[b0..end].into(), t, te, tw: te, lp: w.lp, ts: alloc::vec![(0, t)], join: k > 0 || w.join });
++        out.push(W { origin: w.origin, w: w.w[b0..end].into(), t, te, tw: te, lp: w.lp, ts: alloc::vec![(0, t)], join: k > 0 || w.join });
+     }
+ }
+
+diff --git a/src/trace.rs b/src/trace.rs
+index fb3fbb2..a777bad 100644
+--- a/src/trace.rs
++++ b/src/trace.rs
+@@ -2,12 +2,14 @@
+ // One active session per instance. Records are [tag, payload length, ...f32 data].
+ use std::cell::{Cell, RefCell};
+
+-const LIMIT: usize = 2 * 1024 * 1024; // offline exporter only, 8 MiB between host drains
++const LIMIT: usize = 2 * 1024 * 1024; // 8 MiB between host drains
+ thread_local! {
+     static DATA: RefCell<Vec<f32>> = const { RefCell::new(Vec::new()) };
+     static OVERFLOW: Cell<bool> = const { Cell::new(false) };
+     static MODE: Cell<u32> = const { Cell::new(0) };
+     static TARGET: Cell<usize> = const { Cell::new(0) };
++    pub static PASS: Cell<usize> = const { Cell::new(0) };
++    pub static CHUNK: Cell<usize> = const { Cell::new(0) };
+     static SEEN: Cell<u32> = const { Cell::new(0) };
+     pub static FULL: Cell<bool> = const { Cell::new(false) };
+     pub static VALUE: Cell<bool> = const { Cell::new(false) };
+@@ -21,6 +23,10 @@ pub fn reset(mode: u32, chunk: usize) {
+     MODE.set(mode);
+     TARGET.set(chunk);
+     SEEN.set(0);
++    PASS.set(0);
++    CHUNK.set(0);
++    FULL.set(false);
++    VALUE.set(false);
+     STREAM.set(false);
+     FIRST_LAYER.set(false);
+     PROJECT.set(false);
+@@ -54,8 +60,24 @@ pub fn first(flag: u32) -> bool {
+     true
+ }
+
++// Mode 3 records the overview. Modes 4 and 5 replay one pass or stream chunk.
++pub fn pass_detail() -> bool {
++    MODE.get() == 4 && PASS.get() == TARGET.get() + 1
++}
++pub fn chunk_detail(i: usize) -> bool {
++    MODE.get() == 5 && i == TARGET.get()
++}
++pub fn overview() -> bool { MODE.get() == 3 }
++
+ pub fn record(tag: u8, parts: &[&[f32]]) {
+-    if !live() {
++    let keep = match tag {
++        24 => true, // frame selected in Fbank
++        26..=29 | 39 => chunk_detail(CHUNK.get()),
++        30..=37 | 40..=41 => pass_detail(),
++        25 | 38 => overview() && CHUNK.get() == 0,
++        _ => overview(),
++    };
++    if !keep {
+         return;
+     }
+     DATA.with_borrow_mut(|v| {

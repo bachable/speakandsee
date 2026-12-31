@@ -39,4 +39,4 @@ npm run build
 node tests/explorer.mjs
 ```
 
-[The numerical tests](../tests/numerics.test.ts) verify the stored hashes, projection dot products, masks, softmax, weighted values, greedy and beam scores, history equality, pruning, winning paths and turn decisions. [The Chrome test](../tests/explorer.mjs) covers interactive selections, comparison, retry, cancellation, navigation and demo isolation. Live recording remains Phase 4 work.
+[The numerical tests](../tests/numerics.test.ts) verify the stored hashes, projection dot products, masks, softmax, weighted values, greedy and beam scores, history equality, pruning, winning paths and turn decisions. [The Chrome test](../tests/explorer.mjs) covers interactive selections, comparison, retry, cancellation, navigation and demo isolation. See [Phase 4](model-explorer-phase-4.md) for live recording.

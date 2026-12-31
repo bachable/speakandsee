@@ -14,7 +14,8 @@
     "build": "npm run assets && tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "node --experimental-strip-types --test tests/*.test.ts",
-    "trace:explorer": "npm run assets && bash scripts/trace/build.sh explorer && node scripts/trace/benchmark.mjs --explorer"
+    "trace:explorer": "npm run assets && bash scripts/trace/build.sh explorer && node scripts/trace/benchmark.mjs --explorer",
+    "trace:live": "npm run assets && bash scripts/trace/build.sh live"
   },
   "dependencies": {
     "lucide-react": "^1.97.0",

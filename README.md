@@ -19,11 +19,13 @@ Stop the session before changing languages. Switching keeps the latest transcrip
 
 Choose **Model Explorer** in the header or visit `/#/explorer` to replay the bundled English sample. The walkthrough starts with “Stockham” changing to “Stockholm” after another 320 ms of audio. Click a node to inspect it, choose a pass, or select a word and a token to follow its path. Toggle **Walkthrough** to explore independently and resume the same step.
 
-The timeline shares one time scale for the waveform, speech detector, log-mel features and committed words. Click or drag across the plots to seek. With the timeline focused, use Left and Right for 40 ms steps, Shift for 320 ms, and Home or End to jump. Choose **Final words** to jump to any committed word. Use the repeat button to loop the selected word.
+For your own speech, choose **Record in English**, then **Start recording** and allow microphone access. Watch the waveform, speech detector, spectrogram, graph and provisional words as you speak. **Stop recording** opens replay. Recording stops automatically at 60 seconds. **Cancel** discards the run. The recording stays in this tab until you clear it, change sources, record again or leave Explorer.
+
+The timeline shares one time scale for the waveform, speech detector, log-mel features and committed words. Click or drag across the plots to seek. With the timeline focused, use Left and Right for 40 ms steps, Shift for 320 ms, and Home or End to jump. Choose **Final words** to jump to any committed word. Use the repeat button to loop the selected word. Under **Audio input**, open **Loop a range** to set two boundaries from the playhead.
 
 Choose **Expand details** on desktop to give calculations more room. Click an attention cell to inspect the query projection, softmax and weighted values. Under **Beam search**, select a token to see its competing choices, then follow branch IDs through merges and pruning. **End of turn** shows the score at each pause and what happened next. Pin a pass under **Transcript** to compare it with another prediction.
 
-Opening Explorer stops any active demo input. Returning keeps the selected language and transcripts in this tab. The [Phase 3 numerical replay](docs/model-explorer-phase-3.md) loads saved traces on demand. It needs no model download or microphone permission.
+Opening Explorer stops any active demo input. Returning keeps the selected language and transcripts in this tab. The [sample](docs/model-explorer-phase-3.md) needs no model download or microphone permission. [Microphone replay](docs/model-explorer-phase-4.md) runs the English model locally using the recording’s original clock readings. Late passes can take several seconds to recompute. Choose **Cancel replay** or move to another pass to cancel an outstanding calculation.
 
 ## Word timing
 
@@ -57,9 +59,13 @@ Publish the contents of dist at the root of an HTTPS static site. The host must 
 ## Tests
 
 ```sh
-npm test
 npm run build
+npm test
 node tests/explorer.mjs
+node tests/live.mjs
+BROWSER=firefox node tests/live.mjs
+BROWSER=webkit node tests/live.mjs
+LIMIT=1 node tests/live.mjs
 # In another terminal while the dev server runs on port 5173
 node tests/demo.mjs
 MIC_MS=56300 node tests/demo.mjs mic
@@ -79,7 +85,7 @@ The Chrome tests use installed Google Chrome and synthetic microphone input. Set
 
 ## Experimental model tracing
 
-The [Model Explorer phase 1 report](docs/model-explorer-phase-1.md) covers the separate instrumented WebAssembly build, parity checks and browser benchmarks. The normal demo runs the original TinyASR binary. Rust is only needed to rebuild the experimental engines.
+The [Model Explorer phase 1 report](docs/model-explorer-phase-1.md) covers the separate instrumented WebAssembly build, parity checks and browser benchmarks. The normal demo runs the original TinyASR binary. The Explorer microphone uses a separate checked-in binary. Rust is only needed to rebuild it with `npm run trace:live` or to reproduce the instrumentation experiments.
 
 ## Credits
 

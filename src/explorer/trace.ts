@@ -44,13 +44,21 @@ export type Recording = {
     scores: number[]
     exps: number[]
     values: number[]
-    action: 'end' | 'resume' | 'recheck'
+    action: 'end' | 'resume' | 'recheck' | 'finish' | 'pending'
     resolved: number
   }[]
   vocab: Record<number, string>
 }
 export type TracedWord = Word & { tokens: Token[]; pass: number }
-export const duration = 16
+export function tokenGroups(tokens: Token[], vocab: Recording['vocab']) {
+  const groups: Token[][] = []
+  for (const t of tokens) {
+    if (t.id === 12) continue
+    if (!groups.length || vocab[t.id].startsWith('▁')) groups.push([])
+    groups.at(-1)!.push(t)
+  }
+  return groups.filter((group) => group.some((t) => vocab[t.id].replaceAll('▁', '')))
+}
 export const seconds = (t: number) => t.toFixed(2) + ' s'
 export const span = (w: Word) => w.start.toFixed(2) + '–' + seconds(w.end)
 export const clamp = (x: number, max: number) => Math.min(max, Math.max(0, x))
@@ -61,12 +69,7 @@ export function indexTrace(data: Recording) {
   const { events, passes, vocab } = data
   const turns = events.flatMap((e) => (e.type === 'eou' ? [e] : []))
   const words = passes.map((p, pass) => {
-    const groups: Token[][] = []
-    for (const t of p.tokens) {
-      if (t.id === 12) continue // EOU
-      if (!groups.length || vocab[t.id].startsWith('▁')) groups.push([])
-      groups.at(-1)!.push(t)
-    }
+    const groups = tokenGroups(p.tokens, vocab)
     const display = events.filter(
       (e) => e.at <= p.at && (e.type === 'partial' || e.type === 'commit'),
     )
@@ -83,10 +86,16 @@ export function indexTrace(data: Recording) {
     })
   })
   const committed = words.flatMap((list, i) => (passes[i].final ? list : []))
-  return { ...data, turns, words, committed }
+  return { ...data, turns, words, committed, duration: 16 }
 }
 export type Trace = ReturnType<typeof indexTrace> & {
-  pcm: Int16Array
+  pcm: Int16Array | Float32Array
+  mic?: {
+    ticks: number
+    deferred: number
+    skippedAt?: number
+    detail: (name: string, signal: AbortSignal) => Promise<Float32Array>
+  }
   mel: Float32Array
   attention: Float32Array
 }
@@ -137,10 +146,10 @@ export function selection(
   // Streaming instruments track the playhead during free playback. A pinned
   // token uses its original frame instead, independently of pass completion.
   const focus = followTime ? time : frame !== undefined ? frame * 0.04 : (word?.start ?? time)
-  const chunkIndex = clamp(Math.floor(focus / 0.32 + 1e-6), 49)
+  const feature = clamp(Math.floor(focus * 100 + 1e-6), Math.ceil(trace.duration * 100) - 1)
+  const chunkIndex = Math.floor(feature / 32)
   const chunk = trace.chunks[chunkIndex]
-  const vadIndex = clamp(Math.floor(focus / 0.032 + 1e-6), 499)
-  const feature = clamp(Math.floor(focus * 100 + 1e-6), 1599)
+  const vadIndex = clamp(Math.floor(focus / 0.032 + 1e-6), trace.vad.length - 1)
   const turn = trace.turns.filter((t) => t.at <= (followTime ? time : (pass?.at ?? time))).at(-1)
   return {
     trace,

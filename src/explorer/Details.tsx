@@ -26,7 +26,7 @@ export const steps: [Stage, string, string][] = [
   [
     'audio',
     'Hear the input',
-    'TinyASR reads the recording in packets of 640 samples. Each packet covers 40 milliseconds.',
+    'TinyASR reads the recording in packets of 640 samples. A full packet covers 40 milliseconds.',
   ],
   [
     'vad',
@@ -77,7 +77,7 @@ type Props = {
   select: (id: Stage) => void
   choosePass: (i: number) => void
   pick: (i: number) => void
-  play: (a: number, b: number) => void
+  play: (a: number, b: number, repeat?: boolean) => void
   seek: (time: number) => void
   restart: () => void
 }
@@ -113,7 +113,7 @@ function Comparison({ s, choosePass, play, pinned, pin }: ComparisonProps) {
         ) : pass?.final && !words.length ? (
           'The recording has ended. Open Final words to inspect the committed transcript.'
         ) : !words.length ? (
-          'No full-context words in this pass. Play the sample or move to the next pass.'
+          'No full-context words in this pass. Play the audio or move to the next pass.'
         ) : pass?.final ? (
           'TinyASR committed these words. Their timing can differ from earlier predictions.'
         ) : change.after ? (
@@ -217,31 +217,46 @@ function Evidence({
   const { trace, focus, word, token, pass, feature, vadIndex } = s
   const [band, setBand] = useState(40)
   const [channel, setChannel] = useState(0)
-  const [sample, setSample] = useState(0)
-  const packet = Math.min(399, Math.floor(focus * 25 + 1e-6))
+  const [from, setFrom] = useState(0)
+  const [to, setTo] = useState(trace.duration)
+  const [offset, setSample] = useState(0)
+  const lastPacket = Math.ceil(trace.pcm.length / 640) - 1
+  const packet = Math.min(lastPacket, Math.floor(focus * 25 + 1e-6))
+  const lastSample = Math.min(639, trace.pcm.length - packet * 640 - 1)
+  const sample = Math.min(offset, lastSample)
+  const lastFrame = Math.ceil(trace.duration * 100) - 1
+  const silent = !trace.words.some((list) => list.length) && !trace.committed.length
+  if (['attention', 'greedy', 'mel'].includes(stage) && !s.chunk)
+    return <p>Streaming data unavailable at this time. The engine skipped streaming to keep up.</p>
   const [p, on, enter, leave] = trace.vad[vadIndex]
   const wasOn = !!trace.vad[vadIndex - 1]?.[1]
   const threshold = wasOn ? leave : enter
   switch (stage) {
     case 'text':
-      return <Comparison {...{ s, choosePass, play, pinned, pin }} />
+      return silent ? (
+        <p>No words were recognized. Inspect speech activity to see the detector’s decisions.</p>
+      ) : (
+        <Comparison {...{ s, choosePass, play, pinned, pin }} />
+      )
     case 'audio':
       return (
         <>
           <b>
             Packet {packet} · {seconds(packet * 0.04)}
           </b>
-          <Range label="Packet" value={packet} set={(i) => seek(i * 0.04)} max={399} />
-          <Range label="Sample" value={sample} set={setSample} max={639} />
+          <Range label="Packet" value={packet} set={(i) => seek(i * 0.04)} max={lastPacket} />
+          <Range label="Sample" value={sample} set={setSample} max={lastSample} />
           <p>
             PCM value {trace.pcm[packet * 640 + sample]} · normalized{' '}
-            {(trace.pcm[packet * 640 + sample] / 32768).toFixed(6)}
+            {(trace.pcm[packet * 640 + sample] / (trace.mic ? 1 : 32768)).toFixed(6)}
           </p>
           <p>
             Sample {packet * 640 + sample} falls in analysis frames{' '}
             {Math.max(0, Math.floor((packet * 640 + sample - 280) / 160) + 1)}–
-            {Math.min(1599, Math.floor((packet * 640 + sample + 120) / 160))}. Divide signed PCM by
-            32,768 to normalize.
+            {Math.min(lastFrame, Math.floor((packet * 640 + sample + 120) / 160))}.{' '}
+            {trace.mic
+              ? 'The microphone provides normalized float32 samples.'
+              : 'Divide signed PCM by 32,768 to normalize.'}
           </p>
           <button
             className="listen"
@@ -250,15 +265,38 @@ function Evidence({
             <Play size={14} />
             Play {word ? 'word' : 'packet'}
           </button>
+          <details>
+            <summary>Loop a range</summary>
+            <p>Seek on the timeline and set each boundary. Pause playback to stop the loop.</p>
+            <div className="token-list">
+              <button onClick={() => setFrom(s.time)}>Set start · {seconds(from)}</button>
+              <button onClick={() => setTo(s.time)}>Set end · {seconds(to)}</button>
+            </div>
+            <button className="listen" disabled={from >= to} onClick={() => play(from, to, true)}>
+              Loop range
+            </button>
+          </details>
         </>
       )
     case 'vad':
       return (
         <>
+          {silent && (
+            <p>
+              {trace.vad.some((v) => v[1])
+                ? 'The detector heard speech, but no words were recognized.'
+                : 'No speech detected. The transcript is empty.'}
+            </p>
+          )}
           <b>
             {on ? 'Speech' : 'Quiet'} · {(p * 100).toFixed(2)}%
           </b>
-          <Range label="VAD window" max={499} value={vadIndex} set={(i) => seek(i * 0.032)} />
+          <Range
+            label="VAD window"
+            max={trace.vad.length - 1}
+            value={vadIndex}
+            set={(i) => seek(i * 0.032)}
+          />
           <p>
             Window {vadIndex} starts at {(vadIndex * 0.032).toFixed(3)} s. Speech starts above{' '}
             {Math.round(enter * 100)}% and continues above {Math.round(leave * 100)}%.
@@ -280,7 +318,7 @@ function Evidence({
           <b>
             Streaming frame {feature} · {seconds(feature * 0.01)}
           </b>
-          <Range label="Frame" max={1599} value={feature} set={(i) => seek(i * 0.01)} />
+          <Range label="Frame" max={lastFrame} value={feature} set={(i) => seek(i * 0.01)} />
           <Range label="Mel band" max={79} value={band} set={setBand} />
           <div className="trace-result">
             Captured log energy <b>{fmt(trace.mel[feature * 80 + band])}</b>
@@ -320,7 +358,11 @@ function Evidence({
           </details>
         </>
       ) : (
-        <p>The first pass runs at {seconds(trace.passes[0].at)}.</p>
+        <p>
+          {trace.passes.length
+            ? 'The first pass runs at ' + seconds(trace.passes[0].at) + '.'
+            : 'No full-context pass ran.'}
+        </p>
       )
     case 'encoder':
       return (
@@ -375,7 +417,11 @@ function Evidence({
         <p>No search before the first full-context pass.</p>
       )
     case 'turn':
-      return <Turns {...{ s, seek, choosePass }} />
+      return trace.checks.length ? (
+        <Turns {...{ s, seek, choosePass }} />
+      ) : (
+        <p>No end-of-turn check ran.</p>
+      )
   }
 }
 
@@ -385,7 +431,12 @@ export function Details(props: Props) {
   const [pinned, pin] = useState<number>()
   const other = pinned === undefined ? undefined : trace.words[pinned][s.words.indexOf(word)]
   const comparison = other?.tokens[word?.tokens.indexOf(token)]
-  const step = steps.findIndex(([id]) => id === stage)
+  const guideSteps =
+    trace.mic && !trace.words.some((list) => list.length)
+      ? steps.filter(([id]) => id === 'audio' || id === 'vad')
+      : steps
+  const step = guideSteps.findIndex(([id]) => id === stage)
+  const description = steps.find(([id]) => id === stage)!
   const [title, Icon, , , color] = nodes[stage]
   const [wide, expand] = useState(false)
   const scroll = useRef<HTMLDivElement>(null)
@@ -408,14 +459,14 @@ export function Details(props: Props) {
             <BookOpen size={18} />
             <b>Walkthrough</b>
             <label>
-              Step {step + 1} of {steps.length}
+              Step {step + 1} of {guideSteps.length}
               <ChevronDown size={14} />
               <select
                 aria-label="Walkthrough step"
                 value={stage}
                 onChange={(e) => select(e.target.value as Stage)}
               >
-                {steps.map(([id, text], i) => (
+                {guideSteps.map(([id, text], i) => (
                   <option value={id} key={id}>
                     {i + 1}. {text}
                   </option>
@@ -438,7 +489,7 @@ export function Details(props: Props) {
       </div>
       {guided && (
         <div className="progress-steps">
-          {steps.map(([id, name], i) => (
+          {guideSteps.map(([id, name], i) => (
             <button
               key={id}
               aria-label={name}
@@ -450,10 +501,10 @@ export function Details(props: Props) {
         </div>
       )}
       <div className="detail-content" ref={scroll}>
-        <h2>{guided ? steps[step][1] : title}</h2>
+        <h2>{guided ? description[1] : title}</h2>
         {stage !== 'text' && (
           <>
-            <p>{steps[step][2]}</p>
+            <p>{description[2]}</p>
             {stage !== 'attention' && (
               <div className={'large-preview ' + color}>
                 <Preview id={stage} s={s} />
@@ -482,6 +533,11 @@ export function Details(props: Props) {
               frame === undefined &&
               ['mel', 'attention', 'greedy', 'audio', 'vad'].includes(stage) &&
               ' This token was emitted in padding. The view uses the word’s start time.'}
+          </p>
+        )}
+        {word && !token && (
+          <p>
+            This word was retained from an earlier prediction. It has no new token in this pass.
           </p>
         )}
         {word && token && (
@@ -541,7 +597,11 @@ export function Details(props: Props) {
               <p>
                 {frame === undefined
                   ? 'TinyASR maps padded emissions to the last retained audio frame.'
-                  : 'Original samples ' + frame * 640 + '–' + (frame * 640 + 639) + '.'}{' '}
+                  : 'Original samples ' +
+                    frame * 640 +
+                    '–' +
+                    Math.min(trace.pcm.length - 1, frame * 640 + 639) +
+                    '.'}{' '}
                 The word span estimates when the sound occurred. Emission can come later.
               </p>
             </details>
@@ -550,17 +610,17 @@ export function Details(props: Props) {
       </div>
       {guided && (
         <div className="step-nav">
-          <button disabled={!step} onClick={() => select(steps[step - 1][0])}>
+          <button disabled={step <= 0} onClick={() => select(guideSteps[step - 1][0])}>
             <ChevronLeft />
             Back
           </button>
-          {step === steps.length - 1 ? (
+          {step === guideSteps.length - 1 ? (
             <button onClick={restart}>
               <RotateCcw />
               Restart
             </button>
           ) : (
-            <button onClick={() => select(steps[step + 1][0])}>
+            <button onClick={() => select(guideSteps[step + 1][0])}>
               Next step <ArrowRight />
             </button>
           )}

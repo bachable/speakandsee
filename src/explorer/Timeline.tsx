@@ -16,9 +16,8 @@ import {
   GitCommitHorizontal,
 } from 'lucide-react'
 import { Plot } from './Plots'
-import { duration, seconds, span, clamp, type Selection, type TracedWord } from './trace'
+import { seconds, span, clamp, type Selection, type TracedWord } from './trace'
 
-const lengths = [16, 8, 4, 2, 1]
 type Props = {
   s: Selection
   playing: boolean
@@ -45,7 +44,9 @@ export function Timeline({
 }: Props) {
   const { time, trace, pass, word, frame } = s
   const [zoom, setZoom] = useState(() => (matchMedia('(max-width: 600px)').matches ? 3 : 2))
-  const length = lengths[zoom]
+  const { duration } = trace
+  const source = trace.mic ? 'recording' : 'sample'
+  const length = duration / 2 ** zoom
   const viewport = useRef<HTMLDivElement>(null)
   const transcript = useRef<HTMLDialogElement>(null)
   const slider = useRef<HTMLDivElement>(null)
@@ -73,23 +74,26 @@ export function Timeline({
     else ranges.push([f, f + 1])
   }
   return (
-    <section className="transport" aria-label="Sample timeline">
+    <section
+      className="transport"
+      aria-label={trace.mic ? 'Recording timeline' : 'Sample timeline'}
+    >
       <div className="transport-bar">
-        <button title="Start of sample" aria-label="Start of sample" onClick={() => seek(0)}>
+        <button aria-label={'Start of ' + source} onClick={() => seek(0)}>
           <SkipBack />
         </button>
         <button
           className="play-audio"
-          aria-label={playing ? 'Pause' : 'Play English sample'}
+          aria-label={playing ? 'Pause' : trace.mic ? 'Play recording' : 'Play English sample'}
           onClick={toggle}
         >
           {playing ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}
         </button>
-        <button title="End of sample" aria-label="End of sample" onClick={() => seek(duration)}>
+        <button aria-label={'End of ' + source} onClick={() => seek(duration)}>
           <SkipForward />
         </button>
         <time>
-          {time.toFixed(2)} <span>/ 16.00 s</span>
+          {time.toFixed(2)} <span>/ {seconds(duration)}</span>
         </time>
         <label className="speed">
           {speed}× <ChevronDown size={13} />
@@ -105,7 +109,7 @@ export function Timeline({
           title="Loop selected word"
           aria-label="Loop selected word"
           aria-pressed={loop}
-          disabled={!word}
+          disabled={!loop && (!word || word.end <= word.start)}
           onClick={toggleLoop}
         >
           <Repeat1 />
@@ -120,12 +124,12 @@ export function Timeline({
           <button aria-label="Zoom out timeline" disabled={!zoom} onClick={() => setZoom(zoom - 1)}>
             <ZoomOut />
           </button>
-          <button aria-label="Show entire sample" onClick={() => setZoom(0)}>
+          <button aria-label={'Show entire ' + source} onClick={() => setZoom(0)}>
             {duration / length}×
           </button>
           <button
             aria-label="Zoom in timeline"
-            disabled={zoom === lengths.length - 1}
+            disabled={zoom === 4}
             onClick={() => setZoom(zoom + 1)}
           >
             <ZoomIn />
@@ -163,7 +167,7 @@ export function Timeline({
         <div className="viewport" ref={viewport}>
           <div className="track-body lanes" style={{ width }}>
             <div className="ruler">
-              {Array.from({ length: Math.round(16 / tick) }, (_, i) => (
+              {Array.from({ length: Math.round(duration / tick) }, (_, i) => (
                 <span key={i} style={{ left: pos(i * tick) }}>
                   {+(i * tick).toFixed(3)}s
                 </span>
@@ -192,8 +196,8 @@ export function Timeline({
               role="slider"
               aria-label="Audio position"
               aria-valuemin={0}
-              aria-valuemax={16}
-              aria-valuenow={+time.toFixed(2)}
+              aria-valuemax={duration}
+              aria-valuenow={Math.min(duration, +time.toFixed(7))}
               aria-valuetext={seconds(time)}
               tabIndex={0}
               onKeyDown={(e) => {
@@ -202,11 +206,11 @@ export function Timeline({
                   ArrowLeft: time - dt,
                   ArrowRight: time + dt,
                   Home: 0,
-                  End: 16,
+                  End: duration,
                 }
                 if (e.key in times) {
                   e.preventDefault()
-                  seek(clamp(times[e.key], 16))
+                  seek(clamp(times[e.key], duration))
                 }
               }}
               onPointerDown={(e) => {
@@ -232,7 +236,7 @@ export function Timeline({
             </div>
             <div className="final-words">
               {trace.committed.map((w, i) => {
-                const next = trace.committed[i + 1]?.start ?? 16
+                const next = Math.max(w.start + 0.001, trace.committed[i + 1]?.start ?? duration)
                 return (
                   <button
                     key={i}
@@ -257,28 +261,26 @@ export function Timeline({
           <X size={18} />
         </button>
         <h2>Final transcript</h2>
-        <p>Choose a word to inspect the pass that committed it.</p>
-        {trace.words.map(
-          (list, i) =>
-            trace.passes[i].final &&
-            list.length > 0 && (
-              <div className="sentence" key={i}>
-                {list.map((w, j) => (
-                  <button
-                    key={j}
-                    aria-pressed={word === w}
-                    title={span(w)}
-                    onClick={() => {
-                      transcript.current?.close()
-                      select(w)
-                    }}
-                  >
-                    {w.text}
-                  </button>
-                ))}
-              </div>
-            ),
-        )}
+        <p>
+          {trace.committed.length
+            ? 'Choose a word to inspect its prediction.'
+            : 'No words were committed.'}
+        </p>
+        <div className="sentence">
+          {trace.committed.map((w, j) => (
+            <button
+              key={j}
+              aria-pressed={word === w}
+              title={span(w)}
+              onClick={() => {
+                transcript.current?.close()
+                select(w)
+              }}
+            >
+              {w.text}
+            </button>
+          ))}
+        </div>
       </dialog>
     </section>
   )

@@ -42,7 +42,12 @@ const paths: Stage[][] = [
 ]
 export function Preview({ s, id }: { s: Selection; id: Stage }) {
   const { trace, chunkIndex, chunk, token, pass, word, turn, focus } = s
-  const range = { trace, start: Math.max(0, focus - 0.42), end: Math.min(16, focus + 0.42) }
+  const range = {
+    trace,
+    start: Math.max(0, focus - 0.42),
+    end: Math.min(trace.duration, focus + 0.42),
+  }
+  if (!chunk && (id === 'attention' || id === 'greedy')) return <>No chunk</>
   switch (id) {
     case 'audio':
       return <Plot {...range} kind="wave" />
@@ -123,9 +128,9 @@ export function Preview({ s, id }: { s: Selection; id: Stage }) {
     case 'turn':
       return (
         <div className="turns">
-          {trace.turns.map((t) => (
+          {trace.turns.map((t, i) => (
             <i
-              key={t.at}
+              key={i}
               style={{
                 height: Math.max(6, t.p * 100) + '%',
                 opacity: t === turn ? 1 : t.at > s.time ? 0.25 : 0.6,
@@ -143,37 +148,39 @@ function caption(id: Stage, s: Selection) {
   return {
     audio: '16 kHz · mono',
     mel: '80 bands · 10 ms',
-    attention: '16 × 144',
-    greedy:
-      'Chunk ' +
-      (chunkIndex + 1) +
-      ' · ' +
-      chunk.tokens.length +
-      (chunk.tokens.length === 1 ? ' token' : ' tokens'),
+    attention: chunk ? '16 × 144' : 'Unavailable',
+    greedy: !chunk
+      ? 'Unavailable'
+      : 'Chunk ' +
+        (chunkIndex + 1) +
+        ' · ' +
+        chunk.tokens.length +
+        (chunk.tokens.length === 1 ? ' token' : ' tokens'),
     context: pass ? pass.map.length + ' frames + pad' : 'No pass yet',
     encoder: pass ? pass.rows + ' × 512' : '6 stacks',
     beam: 'Beam width 4',
     vad: (trace.vad[vadIndex][0] * 100).toFixed(1) + '% speech',
     turn: turn
       ? seconds(turn.at) + ' · ' + (turn.p * 100).toFixed(1) + '%'
-      : trace.turns.length + ' checks in clip',
-    text: word ? (pass?.final ? 'Committed' : 'Predicted') : 'No word yet',
+      : trace.turns.length + (trace.turns.length === 1 ? ' check' : ' checks'),
+    text: word ? (trace.committed.includes(word) ? 'Committed' : 'Predicted') : 'No word yet',
   }[id]
 }
 type GraphProps = {
   s: Selection
   stage: Stage
   select: (id: Stage) => void
-  choosePass: (i: number) => void
-  chooseWord: (i: number) => void
+  running?: Stage[]
+  choosePass?: (i: number) => void
+  chooseWord?: (i: number) => void
 }
-export function Graph({ s, stage, select, choosePass, chooseWord }: GraphProps) {
+export function Graph({ s, stage, select, choosePass, chooseWord, running }: GraphProps) {
   const [zoom, setZoom] = useState(1)
   const drag = useRef<number[]>([])
   const view = useRef<HTMLDivElement>(null)
   const { trace, pass, passIndex, words, word } = s
   const tail = trace.events
-    .filter((e) => e.at <= (s.followTime ? s.time : (pass?.at ?? s.time)) && e.type === 'partial')
+    .filter((e) => e.at <= (s.followTime ? s.time : (pass?.at ?? s.time)) && e.type !== 'eou')
     .at(-1)
   useEffect(() => {
     const el = view.current!,
@@ -184,7 +191,7 @@ export function Graph({ s, stage, select, choosePass, chooseWord }: GraphProps) 
   const strip = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const el = strip.current!,
-      btn = el.querySelector<HTMLElement>('[aria-pressed=true]')
+      btn = el?.querySelector<HTMLElement>('[aria-pressed=true]')
     if (btn) el.scrollLeft = btn.offsetLeft + (btn.offsetWidth - el.clientWidth) / 2
   }, [word])
   return (
@@ -285,6 +292,7 @@ export function Graph({ s, stage, select, choosePass, chooseWord }: GraphProps) 
               <button
                 key={id}
                 className={'vertex ' + color}
+                data-running={running?.includes(id) || undefined}
                 aria-pressed={id === stage}
                 aria-label={title}
                 onClick={() => select(id)}
@@ -321,54 +329,56 @@ export function Graph({ s, stage, select, choosePass, chooseWord }: GraphProps) 
           </span>
         ))}
       </div>
-      <div className="prediction-bar">
-        <div className="pass-chooser">
-          <button
-            aria-label="Previous pass"
-            disabled={passIndex < 1}
-            onClick={() => choosePass(passIndex - 1)}
-          >
-            <ChevronLeft />
-          </button>
-          <label>
-            {pass ? 'Pass ' + (passIndex + 1) : 'Start'}
-            <ChevronDown size={14} />
-            <select
-              aria-label="Prediction pass"
-              value={passIndex}
-              onChange={(e) => choosePass(+e.target.value)}
+      {choosePass && chooseWord && (
+        <div className="prediction-bar">
+          <div className="pass-chooser">
+            <button
+              aria-label="Previous pass"
+              disabled={passIndex < 1}
+              onClick={() => choosePass(passIndex - 1)}
             >
-              <option value={-1}>Start of recording</option>
-              {trace.passes.map((p, i) => (
-                <option value={i} key={i}>
-                  Pass {i + 1} · {seconds(p.at)}
-                  {p.final ? ' · Final' : ''}
-                </option>
-              ))}
-            </select>
-          </label>
-          <button
-            aria-label="Next pass"
-            disabled={passIndex === trace.passes.length - 1}
-            onClick={() => choosePass(passIndex + 1)}
-          >
-            <ChevronRight />
-          </button>
-        </div>
-        <div className="pass-words" ref={strip}>
-          {words.map((w, i) => (
-            <button key={i} aria-pressed={w === word} onClick={() => chooseWord(i)}>
-              {w.text}
+              <ChevronLeft />
             </button>
-          ))}
-          {tail?.type === 'partial' && tail.tail.length > 0 ? (
-            <small>Streaming tail · {tail.tail.map((w) => w.text).join(' ')}</small>
-          ) : (
-            !words.length && <small>No words in this pass</small>
-          )}
-          {pass?.final && words.length > 0 && <Check size={16} aria-label="Committed" />}
+            <label>
+              {pass ? 'Pass ' + (passIndex + 1) : 'Start'}
+              <ChevronDown size={14} />
+              <select
+                aria-label="Prediction pass"
+                value={passIndex}
+                onChange={(e) => choosePass(+e.target.value)}
+              >
+                <option value={-1}>Start of recording</option>
+                {trace.passes.map((p, i) => (
+                  <option value={i} key={i}>
+                    Pass {i + 1} · {seconds(p.at)}
+                    {p.final ? ' · Final' : ''}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              aria-label="Next pass"
+              disabled={passIndex === trace.passes.length - 1}
+              onClick={() => choosePass(passIndex + 1)}
+            >
+              <ChevronRight />
+            </button>
+          </div>
+          <div className="pass-words" ref={strip}>
+            {words.map((w, i) => (
+              <button key={i} aria-pressed={w === word} onClick={() => chooseWord(i)}>
+                {w.text}
+              </button>
+            ))}
+            {tail?.type === 'partial' && tail.tail.length > 0 ? (
+              <small>Streaming tail · {tail.tail.map((w) => w.text).join(' ')}</small>
+            ) : (
+              !words.length && <small>No words in this pass</small>
+            )}
+            {pass?.final && words.length > 0 && <Check size={16} aria-label="Committed" />}
+          </div>
         </div>
-      </div>
+      )}
     </section>
   )
 }

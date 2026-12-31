@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Single-thread SIMD only. Keep both experimental binaries outside the Vite public tree.
+# Single-thread SIMD only. Only the live Explorer binary ships.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 root=$PWD
@@ -37,11 +37,18 @@ git init -q
 git apply "$root/scripts/trace/tinyasr.patch"
 cp "$root/scripts/trace/trace.rs" src/trace.rs
 build_wasm traced
-if [[ ${1:-} == explorer ]]; then
+if [[ ${1:-} == explorer || ${1:-} == live ]]; then
   git apply "$root/scripts/trace/explorer.patch"
   git apply "$root/scripts/trace/numerics.patch"
-  build_wasm explorer
-  mv explorer.wasm "$out/"
+  if [[ $1 == live ]]; then
+    git apply "$root/scripts/trace/live.patch"
+    build_wasm live
+    shasum -a 256 live.wasm
+    mv live.wasm "$root/public/explorer/"
+  else
+    build_wasm explorer
+    mv explorer.wasm "$out/"
+  fi
 fi
 if cmp -s rebuilt.wasm traced.wasm; then echo "Missing instrumentation" >&2; exit 1; fi
 shasum -a 256 rebuilt.wasm traced.wasm

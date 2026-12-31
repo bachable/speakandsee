@@ -36,6 +36,7 @@ export const Plot = memo(function Plot({ trace, start, end, kind, chunk = 0 }: P
       const pixels = ctx.createImageData(w, h)
       for (let x = 0; x < w; x++)
         for (let y = 0; y < h; y++) {
+          if (spec && (first + x) * 80 >= mel.length) continue
           const color = spec
             ? heat(mel[(first + x) * 80 + 79 - y])
             : [
@@ -50,7 +51,7 @@ export const Plot = memo(function Plot({ trace, start, end, kind, chunk = 0 }: P
       return
     }
     function draw() {
-      const w = (canvas.width = Math.ceil(canvas.clientWidth * 2)),
+      const w = (canvas.width = Math.min(16384, Math.ceil(canvas.clientWidth * 2))),
         h = (canvas.height = Math.ceil(canvas.clientHeight * 2))
       const color = getComputedStyle(canvas).color
       ctx.fillStyle = ctx.strokeStyle = color
@@ -58,7 +59,8 @@ export const Plot = memo(function Plot({ trace, start, end, kind, chunk = 0 }: P
         ctx.beginPath()
         ctx.moveTo(0, h)
         for (let x = 0; x < w; x++) {
-          const [p, on] = vad[Math.min(499, Math.floor((start + (x / w) * (end - start)) / 0.032))]
+          const [p, on] =
+            vad[Math.min(vad.length - 1, Math.floor((start + (x / w) * (end - start)) / 0.032))]
           if (on) ctx.fillRect(x, h - 4, 1, 4)
           ctx.lineTo(x, 2 + (1 - p) * (h - 8))
         }
@@ -79,18 +81,23 @@ export const Plot = memo(function Plot({ trace, start, end, kind, chunk = 0 }: P
         let peak = 0
         const until = sample(x + step)
         for (let i = sample(x); i < until; i++) peak = Math.max(peak, Math.abs(pcm[i]))
-        const a = Math.max(0.5, Math.min(0.47, peak / 8100) * h)
+        const a = Math.max(0.5, Math.min(0.47, peak / (trace.mic ? 0.247 : 8100)) * h)
         ctx.moveTo(x, h / 2 - a)
         ctx.lineTo(x, h / 2 + a)
       }
       ctx.stroke()
     }
     draw()
-    const observer = new ResizeObserver(draw)
+    let request = 0
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(request)
+      request = requestAnimationFrame(draw)
+    })
     observer.observe(canvas)
     const theme = new MutationObserver(draw)
     theme.observe(canvas.closest('.app')!, { attributes: true, attributeFilter: ['class'] })
     return () => {
+      cancelAnimationFrame(request)
       observer.disconnect()
       theme.disconnect()
     }

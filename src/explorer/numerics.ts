@@ -1,4 +1,4 @@
-import type { Recording } from './trace.ts'
+import type { Recording, Trace } from './trace.ts'
 
 export type Rows = Float32Array[]
 export type Slice = {
@@ -51,7 +51,17 @@ export function parseSlice(data: Float32Array): Slice {
 }
 
 const cache = new Map<string, Slice>()
-export async function fetchSlice(trace: Recording, name: string, signal: AbortSignal) {
+export async function fetchSlice(trace: Trace, name: string, signal: AbortSignal) {
+  if (trace.mic) {
+    const slice = parseSlice(await trace.mic.detail(name, signal))
+    if (
+      name.startsWith('chunk')
+        ? !slice.values || !slice.keys || slice.queries?.length !== 16 || !slice.spectra
+        : !slice.finals || !slice.edges || slice.stacks?.length !== 6
+    )
+      throw Error('Incomplete replay')
+    return slice
+  }
   const meta = trace.shards[name]
   if (!meta || meta.bytes > 1024 * 1024) throw Error('Missing or oversized trace')
   const cached = cache.get(meta.hash)
@@ -95,7 +105,7 @@ export function logSumExp(xs: number[] | Float32Array) {
 }
 
 export function spectrum(
-  trace: Recording & { pcm: Int16Array },
+  trace: Recording & { pcm: Int16Array | Float32Array },
   slice: Slice,
   frame: number,
   band: number,
@@ -106,7 +116,7 @@ export function spectrum(
   const samples = trace.window.map((taper, i) => {
     const at = start + i
     const index = at < 0 ? -1 - at : at
-    const pcm = trace.pcm[index] ?? 0
+    const pcm = (trace.pcm[index] ?? 0) * (trace.pcm instanceof Float32Array ? 32768 : 1)
     return { at, index, pcm, centered: pcm / 32768 - mean, taper }
   })
   const windowed = samples.map((s, i) => {

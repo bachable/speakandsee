@@ -1,10 +1,10 @@
 # Speak and See · Model Explorer
 
-[Phase 3 numerical views](model-explorer-phase-3.md) · [Phase 2 English replay](model-explorer-phase-2.md) · [Phase 1 results and reproduction steps](model-explorer-phase-1.md) · [Initial source investigation](model-explorer-investigation.md)
+[Phase 4 microphone recording and replay](model-explorer-phase-4.md) · [Phase 3 numerical views](model-explorer-phase-3.md) · [Phase 2 English replay](model-explorer-phase-2.md) · [Phase 1 results and reproduction steps](model-explorer-phase-1.md) · [Initial source investigation](model-explorer-investigation.md)
 
 ## Agreed scope
 
-The goal is to follow a spoken phrase from microphone samples to the final prediction, inspect the computations behind a particular word, and see how later audio changes earlier predictions. This document records the scope agreed before the engineering investigation. Phase 3 adds numerical views to the English sample replay. Live microphone tracing belongs to Phase 4.
+The goal is to follow a spoken phrase from microphone samples to the final prediction, inspect the computations behind a particular word, and see how later audio changes earlier predictions. This document records the scope agreed before the engineering investigation. Phase 3 adds numerical views to the English sample replay. Phase 4 adds live tracing and on-demand replay for English microphone recordings.
 
 | Decision | Choice | What it means |
 | --- | --- | --- |
@@ -73,4 +73,4 @@ The steps below are a reading order. Several paths run on the same audio, and fu
 3. **Complete the numerical views.** Cover the remaining walkthrough operations, including search merges and the end-of-turn branch. Add explicit data provenance, comparison controls and bounded detail retrieval.
 4. **Complete live recording and replay.** Exercise both sources, memory limits, clock replay, cancellation, microphone cleanup and navigation. Verify accessibility and performance across the demo's desktop browsers and rerun all existing language tests.
 
-These phases sequence the work within the agreed first release. The sample alone is an intermediate milestone. The [phase 1 report](model-explorer-phase-1.md) records the runtime verification.
+These phases sequence the work within the agreed first release. The sample and microphone share the replay workspace. The [phase 1 report](model-explorer-phase-1.md) records the runtime verification.

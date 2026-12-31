@@ -422,11 +422,13 @@ export function Turns({
       <p>
         {c.quiet * 40} ms of quiet. The score was <b>{(c.p * 100).toFixed(3)}%</b>,{' '}
         {c.p > 0.5 ? 'above' : 'below'} the 50% threshold.{' '}
-        {c.action === 'end'
-          ? 'Silence continued and TinyASR committed at '
-          : c.action === 'recheck'
-            ? 'TinyASR checked again at '
-            : 'Speech resumed at '}
+        {c.action === 'finish'
+          ? 'Recording ended at '
+          : c.action === 'end'
+            ? 'Silence continued and TinyASR committed at '
+            : c.action === 'recheck'
+              ? 'TinyASR checked again at '
+              : 'Speech resumed at '}
         {seconds(c.resolved)}.
       </p>
       <details>
@@ -484,7 +486,7 @@ export function Turns({
       {checks.map((t, k) => (
         <button
           className="turn-row"
-          key={t.at}
+          key={k}
           onClick={() => {
             pick(undefined)
             seek(t.at)
@@ -494,7 +496,17 @@ export function Turns({
           <span>{seconds(t.at)}</span>
           <meter min={0} max={1} value={t.p} />
           <span>{(t.p * 100).toFixed(1)}%</span>
-          <span>{{ end: 'Commit', resume: 'Resume', recheck: 'Recheck' }[t.action]}</span>
+          <span>
+            {
+              {
+                end: 'Commit',
+                resume: 'Resume',
+                recheck: 'Recheck',
+                finish: 'Finish',
+                pending: 'Pending',
+              }[t.action]
+            }
+          </span>
         </button>
       ))}
       {commit >= 0 && (
