@@ -1,132 +1,85 @@
 // Adapted from the Apache-2.0 TinyASR web demo. One model, one active session.
-import { assetCache, languages, type Language } from './languages'
+import { loadEngine } from './engineAssets'
+import { languages, type Language } from './languages'
+import { MEL_HOP_SAMPLES, PACKET_SAMPLES, SAMPLE_RATE_HZ } from './model'
+import { createTinyAsr } from './tinyasr'
 import type { Message, Recognition } from './recognition'
-type API = { memory: WebAssembly.Memory } & Record<
-  `tinyasr_${string}`,
-  (...args: number[]) => number
->
-let api: API,
-  model = 0,
-  session = 0,
-  samples = 0,
-  compute = 0
-const send = (message: Message) => self.postMessage(message)
-const memory = () => new Uint8Array(api.memory.buffer)
-const decoder = new TextDecoder()
-function read(p: number) {
-  const bytes = memory()
-  return decoder.decode(bytes.subarray(p, bytes.indexOf(0, p)))
-}
-function allocate(data: Uint8Array) {
-  const ptr = api.tinyasr_alloc(data.length)
-  memory().set(data, ptr)
-  return ptr
-}
+import assets from './runtimeAssets.json'
 
+type Request =
+  { type: 'load'; language: Language; refresh: boolean } | 'start' | 'stop' | Float32Array
+type Engine = ReturnType<typeof createTinyAsr>
+let engine: Engine
+let session: ReturnType<Engine['start']> | undefined
+let samples = 0,
+  compute = 0
 let levels: number[] = []
-let language: Language
-const runtimeBytes = 885977 + 1936861 // WASM and compressed Silero detector
-let loaded = 0,
-  percent = -1
-async function get(name: string, refresh = false) {
-  const url = '/engine/' + name
-  const cache = await assetCache
-  const hit = refresh ? undefined : await cache?.match(url).catch(() => undefined)
-  const response = hit ?? (await fetch(url))
-  if (!response.ok || !response.body) throw Error('Cannot load ' + name)
-  const reader = response.body.getReader()
-  const parts: Uint8Array<ArrayBuffer>[] = []
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    parts.push(value)
-    loaded += value.length
-    const next = Math.min(
-      99,
-      Math.floor((loaded * 100) / (runtimeBytes + languages[language].bytes)),
-    )
+const send = (message: Message) => self.postMessage(message)
+const STATUS_INTERVAL = 5 * PACKET_SAMPLES // update at least every 200 ms
+
+async function load(language: Language, refresh: boolean) {
+  const total = assets.wasm.bytes + assets.detector.bytes + languages[language].bytes
+  let loaded = 0,
+    percent = -1
+  function reportProgress(size: number) {
+    loaded += size
+    const next = Math.min(99, Math.floor((loaded * 100) / total))
     if (next !== percent) {
       percent = next
       send({ type: 'progress', percent })
     }
   }
-  const blob = new Blob(parts)
-  const bytes = new Uint8Array(await blob.arrayBuffer())
-  // Some static hosts already decompress files with a .gz extension.
-  const result =
-    bytes[0] === 31 && bytes[1] === 139
-      ? new Uint8Array(
-          await new Response(
-            blob.stream().pipeThrough(new DecompressionStream('gzip')),
-          ).arrayBuffer(),
-        )
-      : bytes
-  if (!hit && cache) await cache.put(url, new Response(blob)).catch(() => {})
-  return result
-}
-async function load(refresh: boolean) {
-  const assets = ['tinyasr.wasm', languages[language].file, 'silero_vad.onnx.gz']
-  const [wasm, asr, vad] = await Promise.all(assets.map((name) => get(name, refresh)))
-  const module = new WebAssembly.Module(wasm)
-  api = new WebAssembly.Instance(module, { env: { now: () => performance.now() / 1000 } })
-    .exports as API
-  const a = allocate(asr),
-    v = allocate(vad),
-    err = api.tinyasr_alloc(512)
-  model = api.tinyasr_load(a, asr.length, v, vad.length, err, 512)
-  if (!model) throw Error(read(err) || 'Model initialization failed')
-  api.tinyasr_dealloc(a, asr.length)
-  api.tinyasr_dealloc(v, vad.length)
-  api.tinyasr_dealloc(err, 512)
+  engine = await loadEngine(
+    language,
+    '/engine/' + assets.wasm.file,
+    createTinyAsr,
+    refresh,
+    reportProgress,
+  )
   send({ type: 'ready' })
 }
-function start() {
-  const code = new TextEncoder().encode(language + '\0')
-  const lang = allocate(code),
-    err = api.tinyasr_alloc(512)
-  session = api.tinyasr_session_new(model, lang, api.tinyasr_clock(), 4, 0, err, 512)
-  if (!session) throw Error(read(err) || 'Could not start dictation')
-  api.tinyasr_dealloc(lang, code.byteLength)
-  api.tinyasr_dealloc(err, 512)
-  samples = compute = 0
-}
-function processChunk(chunk?: Float32Array) {
+
+function processChunk(current: ReturnType<Engine['start']>, chunk?: Float32Array) {
   if (chunk) {
     // Keep one amplitude per 10 ms for the timeline, never the PCM.
-    for (let i = 0; i < chunk.length; i += 160) {
-      const end = Math.min(i + 160, chunk.length)
+    for (let i = 0; i < chunk.length; i += MEL_HOP_SAMPLES) {
+      const end = Math.min(i + MEL_HOP_SAMPLES, chunk.length)
       let power = 0
       for (let j = i; j < end; j++) power += chunk[j] * chunk[j]
       levels.push(Math.sqrt(power / (end - i)))
     }
+    samples += chunk.length
   }
   const t = performance.now()
-  let result: number
-  if (chunk) {
-    const ptr = api.tinyasr_alloc(chunk.byteLength)
-    new Float32Array(api.memory.buffer, ptr, chunk.length).set(chunk)
-    result = api.tinyasr_session_push(session, ptr, chunk.length)
-    api.tinyasr_dealloc(ptr, chunk.byteLength)
-    samples += chunk.length
-  } else result = api.tinyasr_session_finish(session)
+  const result = current.push(chunk)
   compute += performance.now() - t
-  const events: Recognition[] = JSON.parse(read(result))
+  const events: Recognition[] = JSON.parse(result)
   if (!chunk) {
-    api.tinyasr_session_free(session)
-    session = 0
+    current.free()
+    session = undefined
   }
-  if (events.length || !chunk || samples % 3200 === 0) {
-    send({ type: 'update', events, seconds: samples / 16000, compute, done: !chunk, levels })
+  if (events.length || !chunk || samples % STATUS_INTERVAL === 0) {
+    send({
+      type: 'update',
+      events,
+      seconds: samples / SAMPLE_RATE_HZ,
+      compute,
+      done: !chunk,
+      levels,
+    })
     levels = []
   }
 }
-self.onmessage = async ({ data }) => {
+
+self.onmessage = async ({ data }: MessageEvent<Request>) => {
   try {
-    if (data.type === 'load') {
-      language = data.language
-      await load(data.refresh)
-    } else if (data === 'start') start()
-    else if (session) processChunk(data === 'stop' ? undefined : data)
+    if (data === 'start') {
+      session = engine.start()
+      samples = compute = 0
+      levels = []
+    } else if (data === 'stop' || data instanceof Float32Array) {
+      if (session) processChunk(session, data === 'stop' ? undefined : data)
+    } else await load(data.language, data.refresh)
   } catch (e) {
     send({ type: 'error', message: String(e) })
   }

@@ -1,3 +1,4 @@
+import { BEAM_WIDTH, PACKET_MS, SAMPLE_RATE_HZ } from './model'
 import { useRef, useState } from 'react'
 import { ChartNoAxesColumn, ArrowRight, ChevronDown, Cpu } from 'lucide-react'
 import { languages, type Language } from './languages'
@@ -103,7 +104,8 @@ export function Inspector({
           </div>
         )}
         <div className="specs">
-          <Cpu size={15} /> {model.name} · 16 kHz mono · 40 ms frames · Beam width 4
+          <Cpu size={15} /> {model.name} · {SAMPLE_RATE_HZ / 1000} kHz mono · {PACKET_MS} ms frames
+          · Beam width {BEAM_WIDTH}
           {tab !== 'Word timing' && <span>Latest 200 events · Newest first</span>}
         </div>
       </div>

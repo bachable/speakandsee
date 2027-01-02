@@ -4,7 +4,8 @@ import { readFileSync } from 'node:fs'
 import { gunzipSync } from 'node:zlib'
 import { runtime, replay, DetailCache, detailLimit, type Tape } from '../src/explorer/runtime.ts'
 import { overview } from '../src/explorer/overview.ts'
-import { attentionLayout, wordKey } from '../src/explorer/trace.ts'
+import { TraceMode } from '../src/explorer/traceFormat.ts'
+import { attentionLayout, wordKey, type Recording } from '../src/explorer/trace.ts'
 import { simdSoftmax } from '../src/explorer/kernels.ts'
 import { attention, projection, sum, joiner, parseSlice } from '../src/explorer/numerics.ts'
 
@@ -19,7 +20,7 @@ test('detail cache evicts by bytes and recency', () => {
 })
 
 const read = (file: string) => readFileSync('public/' + file)
-const json = JSON.parse(read('explorer/english.json').toString())
+const json: Recording = JSON.parse(read('explorer/english.json').toString())
 const model = gunzipSync(read('engine/en-ru-uk.tzf.gz'))
 const vad = gunzipSync(read('engine/silero_vad.onnx.gz'))
 const start = runtime(read('explorer/live.wasm'), model, vad)
@@ -40,7 +41,7 @@ function record(
     const t = clock()
     tape.ticks.push(t)
     return t
-  }, 3)
+  }, TraceMode.Overview)
   const data = overview(
     engineStart.vocab,
     async () => {
@@ -131,7 +132,7 @@ test('Vietnamese microphone replay matches TinyASR and traces Zapformer windows 
   assert.equal(trace.mic!.timeouts[0]?.quiet, 40)
   assert.equal(trace.ids.length, 2080)
   assert.equal(trace.projection.length, 48)
-  const detail = (mode: number, target: number, at: number) => {
+  const detail = (mode: TraceMode, target: number, at: number) => {
     const until = Math.round((at * 16000) / 640) - 1
     return parseSlice(
       Float32Array.from([...replay(vi, tape, until, mode, target)].flatMap((b) => [...b])),
@@ -144,7 +145,8 @@ test('Vietnamese microphone replay matches TinyASR and traces Zapformer windows 
   ]) {
     const { keys, offset } = attentionLayout(trace, chunk)
     assert.equal(keys, width)
-    const slice = detail(5, chunk, trace.chunks[chunk].at)
+    const slice = detail(TraceMode.Chunk, chunk, trace.chunks[chunk].at)
+    assert.equal(slice.kind, 'chunk')
     for (const q of [0, 8, 15]) {
       const weights = trace.attention.subarray(offset + q * keys, offset + (q + 1) * keys)
       const p = projection(trace, slice, q, 47)
@@ -164,7 +166,8 @@ test('Vietnamese microphone replay matches TinyASR and traces Zapformer windows 
     }
   }
   const pass = trace.passes[5]
-  const slice = detail(4, 5, pass.at)
+  const slice = detail(TraceMode.Pass, 5, pass.at)
+  assert.equal(slice.kind, 'pass')
   assert.deepEqual(
     slice.stacks.map((r) => r[3]),
     [3, 4, 12, 4],

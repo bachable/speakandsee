@@ -1,3 +1,5 @@
+import { PACKET_SECONDS, MEL_FRAMES_PER_SECOND } from '../model'
+import { CHUNK_FRAMES } from './models'
 import { useLayoutEffect, useRef, useState } from 'react'
 import {
   Pause,
@@ -175,7 +177,7 @@ export function Timeline({
               {ranges.map(([a, b]) => (
                 <i
                   key={a}
-                  style={{ left: pos(a / 25), width: pos((b - a) / 25) }}
+                  style={{ left: pos(a * PACKET_SECONDS), width: pos((b - a) * PACKET_SECONDS) }}
                   title="Retained context"
                 />
               ))}
@@ -201,7 +203,7 @@ export function Timeline({
               aria-valuetext={seconds(time)}
               tabIndex={0}
               onKeyDown={(e) => {
-                const dt = e.shiftKey ? 0.32 : 0.04
+                const dt = e.shiftKey ? CHUNK_FRAMES / MEL_FRAMES_PER_SECOND : PACKET_SECONDS
                 const times: Record<string, number> = {
                   ArrowLeft: time - dt,
                   ArrowRight: time + dt,
@@ -231,7 +233,7 @@ export function Timeline({
                 />
               )}
               {frame !== undefined && (
-                <i className="token-frame" style={{ left: pos(frame * 0.04) }} />
+                <i className="token-frame" style={{ left: pos(frame * PACKET_SECONDS) }} />
               )}
             </div>
             <div className="final-words" lang={trace.language}>

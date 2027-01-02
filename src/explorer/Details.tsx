@@ -1,3 +1,15 @@
+import {
+  PACKET_SECONDS,
+  PACKET_SAMPLES,
+  VAD_WINDOW_SECONDS,
+  MEL_HOP_SAMPLES,
+  MEL_BANDS,
+  MEL_FRAMES_PER_SECOND,
+  WINDOW_LEFT,
+  WINDOW_SAMPLES,
+  PCM_SCALE,
+  lastMelFrame,
+} from '../model'
 import { useEffect, useRef, useState } from 'react'
 import {
   ArrowRight,
@@ -231,11 +243,12 @@ function Evidence({
   const [from, setFrom] = useState(0)
   const [to, setTo] = useState(trace.duration)
   const [offset, setSample] = useState(0)
-  const lastPacket = Math.ceil(trace.pcm.length / 640) - 1
-  const packet = Math.min(lastPacket, Math.floor(focus * 25 + 1e-6))
-  const lastSample = Math.min(639, trace.pcm.length - packet * 640 - 1)
+  const lastPacket = Math.ceil(trace.pcm.length / PACKET_SAMPLES) - 1
+  const packet = Math.min(lastPacket, Math.floor(focus / PACKET_SECONDS + 1e-6))
+  const lastSample = Math.min(PACKET_SAMPLES - 1, trace.pcm.length - packet * PACKET_SAMPLES - 1)
   const sample = Math.min(offset, lastSample)
-  const lastFrame = Math.ceil(trace.duration * 100) - 1
+  const sampleIndex = packet * PACKET_SAMPLES + sample
+  const lastFrame = lastMelFrame(trace.pcm.length)
   const silent = !trace.words.some((list) => list.length) && !trace.committed.length
   if (['attention', 'greedy', 'mel'].includes(stage) && !s.chunk)
     return <p>Streaming data unavailable at this time. The engine skipped streaming to keep up.</p>
@@ -253,25 +266,38 @@ function Evidence({
       return (
         <>
           <b>
-            Packet {packet} · {seconds(packet * 0.04)}
+            Packet {packet} · {seconds(packet * PACKET_SECONDS)}
           </b>
-          <Range label="Packet" value={packet} set={(i) => seek(i * 0.04)} max={lastPacket} />
+          <Range
+            label="Packet"
+            value={packet}
+            set={(i) => seek(i * PACKET_SECONDS)}
+            max={lastPacket}
+          />
           <Range label="Sample" value={sample} set={setSample} max={lastSample} />
           <p>
-            PCM value {trace.pcm[packet * 640 + sample]} · normalized{' '}
-            {(trace.pcm[packet * 640 + sample] / (trace.mic ? 1 : 32768)).toFixed(6)}
+            PCM value {trace.pcm[sampleIndex]} · normalized{' '}
+            {(trace.pcm[sampleIndex] / (trace.mic ? 1 : PCM_SCALE)).toFixed(6)}
           </p>
           <p>
-            Sample {packet * 640 + sample} falls in analysis frames{' '}
-            {Math.max(0, Math.floor((packet * 640 + sample - 280) / 160) + 1)}–
-            {Math.min(lastFrame, Math.floor((packet * 640 + sample + 120) / 160))}.{' '}
+            Sample {sampleIndex} falls in analysis frames{' '}
+            {Math.max(
+              0,
+              Math.floor((sampleIndex + WINDOW_LEFT - WINDOW_SAMPLES) / MEL_HOP_SAMPLES) + 1,
+            )}
+            –{Math.min(lastFrame, Math.floor((sampleIndex + WINDOW_LEFT) / MEL_HOP_SAMPLES))}.{' '}
             {trace.mic
               ? 'The microphone provides normalized float32 samples.'
               : 'Divide signed PCM by 32,768 to normalize.'}
           </p>
           <button
             className="listen"
-            onClick={() => play(word?.start ?? packet * 0.04, word?.end ?? (packet + 1) * 0.04)}
+            onClick={() =>
+              play(
+                word?.start ?? packet * PACKET_SECONDS,
+                word?.end ?? (packet + 1) * PACKET_SECONDS,
+              )
+            }
           >
             <Play size={14} />
             Play {word ? 'word' : 'packet'}
@@ -306,11 +332,11 @@ function Evidence({
             label="VAD window"
             max={trace.vad.length - 1}
             value={vadIndex}
-            set={(i) => seek(i * 0.032)}
+            set={(i) => seek(i * VAD_WINDOW_SECONDS)}
           />
           <p>
-            Window {vadIndex} starts at {(vadIndex * 0.032).toFixed(3)} s. Speech starts above{' '}
-            {Math.round(enter * 100)}% and continues above {Math.round(leave * 100)}%.
+            Window {vadIndex} starts at {(vadIndex * VAD_WINDOW_SECONDS).toFixed(3)} s. Speech
+            starts above {Math.round(enter * 100)}% and continues above {Math.round(leave * 100)}%.
           </p>
           <Readout
             rows={[
@@ -327,12 +353,17 @@ function Evidence({
       return (
         <>
           <b>
-            Streaming frame {feature} · {seconds(feature * 0.01)}
+            Streaming frame {feature} · {seconds(feature / MEL_FRAMES_PER_SECOND)}
           </b>
-          <Range label="Frame" max={lastFrame} value={feature} set={(i) => seek(i * 0.01)} />
-          <Range label="Mel band" max={79} value={band} set={setBand} />
+          <Range
+            label="Frame"
+            max={lastFrame}
+            value={feature}
+            set={(i) => seek(i / MEL_FRAMES_PER_SECOND)}
+          />
+          <Range label="Mel band" max={MEL_BANDS - 1} value={band} set={setBand} />
           <div className="trace-result">
-            Captured log energy <b>{fmt(trace.mel[feature * 80 + band])}</b>
+            Captured log energy <b>{fmt(trace.mel[feature * MEL_BANDS + band])}</b>
           </div>
           <Inspect s={s} stream>
             {(slice) => <Feature {...{ s, slice, band }} />}
@@ -354,8 +385,9 @@ function Evidence({
             {pass.map.length} retained frames · {seconds(pass.at)} heard
           </b>
           <p>
-            {seconds(pass.map[0] * 0.04)} to {seconds((pass.map.at(-1)! + 1) * 0.04)} of original
-            audio, plus 20 padding frames.
+            {seconds(pass.map[0] * PACKET_SECONDS)} to{' '}
+            {seconds((pass.map.at(-1)! + 1) * PACKET_SECONDS)} of original audio, plus 20 padding
+            frames.
           </p>
           <details>
             <summary>Frame map</summary>
@@ -586,7 +618,7 @@ export function Details(props: Props) {
               Frame {token.frame} →{' '}
               {frame === undefined
                 ? 'silence padding'
-                : 'audio frame ' + frame + ' at ' + seconds(frame * 0.04)}
+                : 'audio frame ' + frame + ' at ' + seconds(frame * PACKET_SECONDS)}
             </p>
             {pinned !== undefined && pinned !== passIndex && (
               <details>
@@ -625,9 +657,9 @@ export function Details(props: Props) {
                 {frame === undefined
                   ? 'TinyASR maps padded emissions to the last retained audio frame.'
                   : 'Original samples ' +
-                    frame * 640 +
+                    frame * PACKET_SAMPLES +
                     '–' +
-                    Math.min(trace.pcm.length - 1, frame * 640 + 639) +
+                    Math.min(trace.pcm.length - 1, frame * PACKET_SAMPLES + PACKET_SAMPLES - 1) +
                     '.'}{' '}
                 The word span estimates when the sound occurred. Emission can come later.
               </p>

@@ -66,3 +66,14 @@ test('streaming arrays match Phase 1 probe coordinates and normalized attention 
     assert.ok(Math.abs(row.reduce((a, b) => a + b, 0) - 1) < 1e-6)
   }
 })
+
+test('seeking to the end selects the last audible frame, including a partial hop', () => {
+  for (const samples of [1, 4480, 17920, 35840, 35841, 71680]) {
+    const duration = samples / 16000
+    const recording = { ...trace, duration, pcm: new Float32Array(samples) }
+    const last = selection(recording, -1, -1, 0, duration, true)
+    const expected = Math.floor((samples - 1) / 160)
+    assert.equal(last.feature, expected, duration + ' seconds')
+    assert.equal(last.chunkIndex, Math.floor(expected / 32))
+  }
+})

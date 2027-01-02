@@ -1,6 +1,15 @@
+import { Tag } from '../../src/explorer/traceFormat.ts'
+import { CHUNK_FRAMES, englishSample } from '../../src/explorer/models.ts'
+import {
+  SAMPLE_RATE_HZ,
+  PACKET_SAMPLES,
+  MEL_BANDS,
+  MEL_FRAMES_PER_SECOND,
+} from '../../src/model.ts'
 import { chromium } from 'playwright'
 import { createServer } from 'node:http'
-import { gzipSync } from 'node:zlib'
+import { runtime } from '../../src/explorer/runtime.ts'
+import { gunzipSync, gzipSync } from 'node:zlib'
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
@@ -57,6 +66,24 @@ try {
   })
   await page.goto('http://127.0.0.1:' + server.address().port)
   const quick = process.argv.includes('--quick')
+  // Let the checked-in live probe locate the vocabulary in the TZF pack.
+  // The offline and reference engines still run independently in Chrome.
+  const fixture = explorer
+    ? {
+        Tag,
+        CHUNK_FRAMES,
+        englishSample,
+        SAMPLE_RATE_HZ,
+        PACKET_SAMPLES,
+        MEL_BANDS,
+        MEL_FRAMES_PER_SECOND,
+        pieces: runtime(
+          readFileSync('public/explorer/live.wasm'),
+          gunzipSync(files.get('/model.gz')),
+          gunzipSync(files.get('/vad.gz')),
+        ).vocab,
+      }
+    : undefined
   const run = await page.evaluate(
     (opts) =>
       new Promise((resolve, reject) => {
@@ -71,7 +98,7 @@ try {
         }
         worker.postMessage(opts)
       }),
-    { explorer, paced, cross, rounds: quick ? 0 : 8, pace: !quick },
+    { explorer, paced, cross, rounds: quick ? 0 : 8, pace: !quick, fixture },
   )
   const report = { browser: browser.version(), cpu: cpus()[0].model, hashes, ...run }
   if (explorer) {

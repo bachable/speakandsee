@@ -1,18 +1,29 @@
+import { SAMPLE_RATE_HZ, PACKET_SAMPLES, PCM_SCALE } from '../model'
 import { languages } from '../languages'
 import { connect } from '../audio'
 import { overview } from './overview'
 import { DetailCache, sampleLimit, type ExplorerLanguage } from './runtime'
 import type { Trace } from './trace'
 
+import type { LiveRequest, LiveResponse } from './live.worker'
+
+const DISPLAY_INTERVAL = 3 * PACKET_SAMPLES // throttle plot updates to 120 ms unless words change
 export type MicState = {
   status: 'loading' | 'ready' | 'permission' | 'live' | 'finishing' | 'replay' | 'failed'
   error?: string
+  reloadAssets?: boolean
   trace?: Trace
   lag?: number
 }
 
-export function microphone(language: ExplorerLanguage, update: (state: MicState) => void) {
+export function microphone(
+  language: ExplorerLanguage,
+  update: (state: MicState) => void,
+  refresh = false,
+) {
   const worker = new Worker(new URL('./live.worker.ts', import.meta.url), { type: 'module' })
+  const send = (message: LiveRequest, transfer: Transferable[] = []) =>
+    worker.postMessage(message, transfer)
   const input = new AbortController()
   const cache = new DetailCache()
   let data: ReturnType<typeof overview>
@@ -20,13 +31,11 @@ export function microphone(language: ExplorerLanguage, update: (state: MicState)
     id = 0,
     lastDisplay = 0
   let flush: (() => void) | undefined
-  let timeout: ReturnType<typeof setTimeout>
   let disposed = false,
     finishing = false
   let pending: { id: number; complete: (result?: Float32Array, error?: string) => void } | undefined
   function dispose() {
     disposed = true
-    clearTimeout(timeout)
     input.abort()
     worker.onmessage = worker.onerror = null
     worker.terminate()
@@ -36,7 +45,7 @@ export function microphone(language: ExplorerLanguage, update: (state: MicState)
   function fail(error: string) {
     if (disposed) return
     dispose()
-    update({ status: 'failed', error })
+    update({ status: 'failed', error, reloadAssets: !data })
   }
   function detail(name: string, signal: AbortSignal): Promise<Float32Array> {
     return new Promise((resolve, reject) => {
@@ -46,7 +55,7 @@ export function microphone(language: ExplorerLanguage, update: (state: MicState)
       if (disposed) return reject(Error('Recording closed'))
       pending?.complete()
       const abort = () => {
-        worker.postMessage('cancel')
+        send('cancel')
         complete()
       }
       function complete(result?: Float32Array, error?: string) {
@@ -58,11 +67,11 @@ export function microphone(language: ExplorerLanguage, update: (state: MicState)
       }
       signal.addEventListener('abort', abort, { once: true })
       pending = { id: ++id, complete }
-      worker.postMessage({ type: 'detail', name, id })
+      send({ type: 'detail', name, id })
     })
   }
   worker.onerror = () => fail('The trace worker stopped. Try opening the microphone again.')
-  worker.onmessage = ({ data: m }) => {
+  worker.onmessage = ({ data: m }: MessageEvent<LiveResponse>) => {
     if (disposed) return
     try {
       if (m.type === 'ready') {
@@ -75,12 +84,19 @@ export function microphone(language: ExplorerLanguage, update: (state: MicState)
           if (last?.action === 'pending')
             Object.assign(last, { action: 'finish', resolved: trace.duration })
           update({ status: 'replay', trace })
-        } else if (!finishing && (m.samples - lastDisplay >= 1920 || m.events !== '[]')) {
+        } else if (
+          !finishing &&
+          (m.samples - lastDisplay >= DISPLAY_INTERVAL || m.events !== '[]')
+        ) {
           lastDisplay = m.samples
-          update({ status: 'live', trace, lag: Math.round((captured - m.samples) / 16) })
+          update({
+            status: 'live',
+            trace,
+            lag: Math.round(((captured - m.samples) * 1000) / SAMPLE_RATE_HZ),
+          })
         }
       } else if (m.type === 'detail') {
-        if (pending?.id === m.id) pending!.complete(m.data, m.error)
+        if (pending?.id === m.id) pending.complete(m.data, m.error)
       } else {
         fail(
           m.error?.includes('limit') || m.error?.includes('overflow')
@@ -94,18 +110,17 @@ export function microphone(language: ExplorerLanguage, update: (state: MicState)
       fail('Incomplete model trace. Try recording again.')
     }
   }
-  worker.postMessage({ type: 'load', language })
+  send({ type: 'load', language, refresh })
 
   function finish() {
     if (input.signal.aborted) return
-    clearTimeout(timeout)
     input.abort()
     flush = undefined
     if (!captured)
       return fail('No microphone audio received. Check your input device and try again.')
     finishing = true
     update({ status: 'finishing' })
-    worker.postMessage('finish')
+    send('finish')
   }
   function stop() {
     if (finishing || input.signal.aborted) return
@@ -114,7 +129,6 @@ export function microphone(language: ExplorerLanguage, update: (state: MicState)
     // Stop hardware immediately, then give the worklet a chance to flush
     // the partial packet even if the device ended or the context suspended.
     flush?.()
-    timeout = setTimeout(finish, 1000)
   }
   async function begin() {
     update({ status: 'permission' })
@@ -129,7 +143,7 @@ export function microphone(language: ExplorerLanguage, update: (state: MicState)
           const packet = chunk.subarray(0, sampleLimit - captured)
           data.pcm.set(packet, captured)
           captured += packet.length
-          worker.postMessage(packet, [packet.buffer])
+          send(packet, [packet.buffer])
           if (captured === sampleLimit) finish()
         },
         stop,
@@ -160,14 +174,14 @@ export function audioURL(pcm: Float32Array | Int16Array) {
   header.setUint32(16, 16, true)
   header.setUint16(20, 1, true)
   header.setUint16(22, 1, true)
-  header.setUint32(24, 16000, true)
-  header.setUint32(28, 32000, true)
+  header.setUint32(24, SAMPLE_RATE_HZ, true)
+  header.setUint32(28, SAMPLE_RATE_HZ * Int16Array.BYTES_PER_ELEMENT, true)
   header.setUint16(32, 2, true)
   header.setUint16(34, 16, true)
   label(36, 'data')
   header.setUint32(40, pcm.length * 2, true)
   const samples = new Int16Array(buffer, 44)
   for (let i = 0; i < pcm.length; i++)
-    samples[i] = Math.max(-32768, Math.min(32767, Math.round(pcm[i] * 32768)))
+    samples[i] = Math.max(-32768, Math.min(32767, Math.round(pcm[i] * PCM_SCALE)))
   return URL.createObjectURL(new Blob([buffer], { type: 'audio/wav' }))
 }

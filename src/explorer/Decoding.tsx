@@ -1,10 +1,13 @@
+import { BEAM_WIDTH, PACKET_MS } from '../model'
+import { OMITTED_TOKEN, DURATION_LOGITS, JOINER_CHANNELS } from './models'
+import type { ChunkSlice, PassSlice } from './slices'
 import { useState, useRef } from 'react'
 import { Range, Readout, Table, fmt } from './Instruments'
-import { quantizedDot, history, joiner, lineage, logSumExp, sum, type Slice } from './numerics'
+import { quantizedDot, history, joiner, lineage, logSumExp, sum } from './numerics'
 import { clamp, seconds, type Selection, type Trace } from './trace'
 
 export const piece = (trace: Trace, id: number) =>
-  id === 0 ? 'Blank' : id === 12 && trace.language === 'en' ? 'EOU' : trace.vocab[id]
+  id === 0 ? 'Blank' : id === OMITTED_TOKEN && trace.language === 'en' ? 'EOU' : trace.vocab[id]
 const text = (trace: Trace, ids: number[]) =>
   ids
     .map((id) => piece(trace, id))
@@ -35,7 +38,7 @@ function Joiner({
   return (
     <details>
       <summary>Joiner and both logit vectors</summary>
-      <Range label="Joint channel" value={index} max={7} set={set} />
+      <Range label="Joint channel" value={index} max={JOINER_CHANNELS - 1} set={set} />
       <Readout
         rows={[
           ['Projected audio', fmt(j.audio[index])],
@@ -83,8 +86,8 @@ function Joiner({
   )
 }
 
-type Props = { s: Selection; slice: Slice }
-export function Greedy({ s, slice }: Props) {
+type Props = { s: Selection; slice: PassSlice }
+export function Greedy({ s, slice }: { s: Selection; slice: ChunkSlice }) {
   const [step, choose] = useState<number>()
   const { trace, chunkIndex } = s
   const rows = slice.greedy
@@ -154,7 +157,7 @@ function Search({ s, slice }: Props) {
   const emission = path.filter((i) => slice.edges[i - 1][3])[pass!.tokens.indexOf(token)]
   const selected = picked ?? emission ?? path[0]
   const [parent, frame, round, id, jump, lt, ld, raw] = slice.edges[selected - 1]
-  const siblings = 4 * Math.floor((selected - 1) / 4)
+  const siblings = BEAM_WIDTH * Math.floor((selected - 1) / BEAM_WIDTH)
   const pruned = slice.prunes.find((r) => r.some((v, i) => i >= 3 && i % 2 === 1 && v === selected))
   const incoming = slice.merges.filter(([i]) => i === selected)
   const joined = slice.merges.find(([, i]) => i === selected)
@@ -259,7 +262,7 @@ function Search({ s, slice }: Props) {
           labels={['Sibling', 'Piece', 'Jump', 'Score']}
           active={selected - siblings - 1}
           rows={slice.edges
-            .slice(siblings, siblings + 4)
+            .slice(siblings, siblings + BEAM_WIDTH)
             .map((e, i) => [link(siblings + i + 1), piece(trace, e[3]), e[4], fmt(e[7])])}
         />
         <details>
@@ -383,9 +386,9 @@ export function Beam({ s, slice }: Props) {
               ]}
             />
             <p>
-              Only four of {(trace.ids.length * 5 - 1).toLocaleString('en-US')} legal pairs from
-              this parent survive. The full sequence finishes at {fmt(pass!.score)} after later
-              steps and merges.
+              Only four of {(trace.ids.length * DURATION_LOGITS - 1).toLocaleString('en-US')} legal
+              pairs from this parent survive. The full sequence finishes at {fmt(pass!.score)} after
+              later steps and merges.
             </p>
           </details>
           <Joiner key={key} trace={trace} row={row} id={token.id} jump={token.jump} />
@@ -423,7 +426,7 @@ export function Turns({
         {s.turn ? 'Last check' : 'First upcoming check'} · {seconds(c.at)}
       </b>
       <p>
-        {c.quiet * 40} ms of quiet. The score was <b>{(c.p * 100).toFixed(3)}%</b>,{' '}
+        {c.quiet * PACKET_MS} ms of quiet. The score was <b>{(c.p * 100).toFixed(3)}%</b>,{' '}
         {c.p > 0.5 ? 'above' : 'below'} the 50% threshold.{' '}
         {c.action === 'finish'
           ? 'Recording ended at '

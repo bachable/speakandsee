@@ -1,12 +1,26 @@
 // Fixed-clock fixture for the English walkthrough. Keep the traced module out of production.
 importScripts('/worker.js')
 
-async function sample() {
+async function sample({
+  pieces,
+  Tag,
+  CHUNK_FRAMES,
+  englishSample,
+  SAMPLE_RATE_HZ,
+  PACKET_SAMPLES,
+  MEL_BANDS,
+  MEL_FRAMES_PER_SECOND,
+}) {
+  const packetTime = (index) =>
+    Math.min(englishSample.duration, ((index + 1) * PACKET_SAMPLES) / SAMPLE_RATE_HZ)
   const [wav, model, detector, clock] = await Promise.all([
     ...['/sample.wav', '/model.gz', '/vad.gz'].map(bytes),
     fetch('/clock.json').then((r) => r.json()),
   ])
-  const pcm = Float32Array.from(new Int16Array(wav.buffer, 78), (x) => x / 32768)
+  const pcm = Float32Array.from(
+    new Int16Array(wav.buffer, englishSample.pcmOffset),
+    (x) => x / 32768,
+  )
   const stock = await engine('/stock', model, detector)
   const traced = await engine('/explorer', model, detector)
   const reference = await stock(pcm, 0, clock)
@@ -27,7 +41,7 @@ async function sample() {
     data.push(tag, row.length, ...row)
   }
   const run = await traced(pcm, 1, clock, false, 1, (packet, batch) => {
-    const at = Math.min(16, (packet + 1) / 25)
+    const at = packetTime(packet)
     for (let i = 0; i < batch.length;) {
       const tag = batch[i++],
         n = batch[i++]
@@ -35,28 +49,28 @@ async function sample() {
       i += n
       const pass = passes.at(-1)
       switch (tag) {
-        case 1:
+        case Tag.Vad:
           vad.push([...row])
           break
-        case 2:
-          if (row[0] * 80 !== mel.length) throw Error('Missing feature rows')
+        case Tag.Mel:
+          if (row[0] * MEL_BANDS !== mel.length) throw Error('Missing feature rows')
           mel.push(...row.subarray(1))
           break
-        case 3:
+        case Tag.Chunk:
           chunks.push({ at, tokens: [] })
           break
-        case 4:
+        case Tag.Pass:
           passes.push({
-            at: row[0] / 16000,
+            at: row[0] / SAMPLE_RATE_HZ,
             final: !!row[1],
             map: [...row.subarray(2)],
             tokens: [],
           })
           break
-        case 18:
+        case Tag.PassScore:
           ;[pass.rows, pass.score] = row
           break
-        case 19: {
+        case Tag.WinningToken: {
           const [id, frame, jump, durationLogp] = row
           const choices = []
           for (let j = 4; j < 16; j += 3) choices.push([...row.subarray(j, j + 3)])
@@ -70,74 +84,75 @@ async function sample() {
           })
           break
         }
-        case 5: {
+        case Tag.Emission: {
           const token = pass.tokens.find((t) => t.logp === undefined)
           if (token?.id !== row[1] || token.frame !== row[0]) throw Error('Winning path mismatch')
           token.logp = row[2]
           break
         }
-        case 20:
+        case Tag.StreamToken:
           chunks.at(-1).tokens.push([...row])
           break
-        case 21:
+        case Tag.Attention:
           attention.push(...row)
           break
-        case 22:
+        case Tag.Window:
           window = [...row]
           break
-        case 23:
+        case Tag.Filter:
           filters.push([...row])
           break
-        case 24:
-          if (row[0] < 1600) add('chunk' + Math.floor(row[0] / 32), tag, row.subarray(1))
+        case Tag.Spectrum:
+          if (row[0] < englishSample.duration * MEL_FRAMES_PER_SECOND)
+            add('chunk' + Math.floor(row[0] / CHUNK_FRAMES), tag, row.subarray(1))
           break
-        case 25:
+        case Tag.Projection:
           if (chunks.length === 1) projection.push([...row])
           break
-        case 26:
-        case 27:
-        case 28:
-        case 29:
-        case 39:
+        case Tag.Activation:
+        case Tag.Keys:
+        case Tag.Query:
+        case Tag.Values:
+        case Tag.Greedy:
           add('chunk' + (chunks.length - 1), tag, row)
           break
-        case 30:
-        case 31:
-        case 32:
-        case 33:
-        case 34:
-        case 35:
-        case 36:
-        case 37:
-        case 40:
-        case 41:
+        case Tag.Front:
+        case Tag.Stack:
+        case Tag.Layer:
+        case Tag.Output:
+        case Tag.Downsample:
+        case Tag.Parent:
+        case Tag.Merge:
+        case Tag.Prune:
+        case Tag.Edge:
+        case Tag.Finals:
           add('pass' + (passes.length - 1), tag, row)
           break
-        case 38:
+        case Tag.Vocabulary:
           ids ??= [...row]
           if (row.some((v, j) => ids[j] !== v)) throw Error('Vocabulary changed')
           break
-        case 42:
+        case Tag.Classifier:
           classifier = [...row]
           break
-        case 43:
+        case Tag.Hidden:
           hidden = [...row]
           break
-        case 44:
+        case Tag.Context:
           context = [...row]
           break
-        case 45:
+        case Tag.TurnHead:
           head = [...row]
           break
-        case 46: {
+        case Tag.TurnCheck: {
           const [from, to, quiet, finish, p] = row
           const [n, logit, denominator, pooled, last, decoder, ...data] = head
           if (!finish && quiet === 12) {
-            Object.assign(checks.at(-1), { action: 'recheck', resolved: to / 16000 })
+            Object.assign(checks.at(-1), { action: 'recheck', resolved: to / SAMPLE_RATE_HZ })
           }
           checks.push({
-            from: from / 16000,
-            at: to / 16000,
+            from: from / SAMPLE_RATE_HZ,
+            at: to / SAMPLE_RATE_HZ,
             quiet,
             finish: !!finish,
             p,
@@ -156,10 +171,10 @@ async function sample() {
           head = context = hidden = undefined
           break
         }
-        case 47:
+        case Tag.TurnDecision:
           Object.assign(checks.at(-1), {
             action: row[1] ? 'end' : 'resume',
-            resolved: row[0] / 16000,
+            resolved: row[0] / SAMPLE_RATE_HZ,
           })
           break
         default:
@@ -169,7 +184,7 @@ async function sample() {
   })
   same(run, reference, 'Explorer')
   const events = run.events.flatMap((s, i) =>
-    JSON.parse(s).map((e) => ({ ...e, at: Math.min(16, (i + 1) / 25) })),
+    JSON.parse(s).map((e) => ({ ...e, at: packetTime(i) })),
   )
   if (
     events.length !== 52 ||
@@ -179,20 +194,7 @@ async function sample() {
     passes.flatMap((p) => p.tokens).length !== 726
   )
     throw Error('Incomplete recording')
-  // This pinned TZF3 pack ends with 3,104 length-prefixed UTF-8 pieces.
-  const view = new DataView(model.buffer)
-  let offset = 38231256
-  if (view.getUint32(offset, true) !== 3104) throw Error('Unknown vocabulary')
-  offset += 4
-  const decoder = new TextDecoder()
-  const pieces = Array.from({ length: 3104 }, () => {
-    const size = view.getUint16(offset, true)
-    offset += 2
-    const piece = decoder.decode(model.subarray(offset, offset + size))
-    offset += size
-    return piece
-  })
-  if (offset !== model.length) throw Error('Bad vocabulary bounds')
+  if (ids.some((id) => pieces[id] === undefined)) throw Error('Unknown vocabulary')
   const vocab = Object.fromEntries(ids.map((id) => [id, pieces[id]]))
   const turns = events.filter((e) => e.type === 'eou')
   if (
@@ -238,7 +240,7 @@ async function sample() {
   }
 }
 
-onmessage = () =>
-  sample()
+onmessage = ({ data }) =>
+  sample(data.fixture)
     .then((result) => postMessage({ result }))
     .catch((e) => postMessage({ error: e.stack }))

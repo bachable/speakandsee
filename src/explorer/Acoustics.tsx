@@ -1,11 +1,21 @@
+import {
+  MEL_BANDS,
+  MEL_FRAMES_PER_SECOND,
+  FFT_SIZE,
+  SAMPLE_RATE_HZ,
+  WINDOW_SAMPLES,
+  PCM_SCALE,
+} from '../model'
+import { QUERY_ROWS, HISTORY_ROWS, QUANT_GROUP, models } from './models'
+import type { ChunkSlice, PassSlice } from './slices'
 import { useState } from 'react'
 import { simdSoftmax } from './kernels'
 import { Preview } from './Graph'
 import { Range, Readout, Table, Inspect, fmt } from './Instruments'
-import { attention, fourier, projection, spectrum, sum, type Slice } from './numerics'
+import { attention, fourier, projection, spectrum, sum } from './numerics'
 import { attentionLayout, clamp, seconds, type Selection } from './trace'
 
-type Props = { s: Selection; slice: Slice }
+type Props = { s: Selection; slice: ChunkSlice }
 
 export function Feature({ s, slice, band }: { band: number } & Props) {
   const [index, pick] = useState(200)
@@ -24,10 +34,10 @@ export function Feature({ s, slice, band }: { band: number } & Props) {
     <details>
       <summary>Feature calculation</summary>
       <p>
-        The window spans samples {windowed[0].at} to {windowed[399].at}. Adjacent windows share 240
-        samples.
+        The window spans samples {windowed[0].at} to {windowed[WINDOW_SAMPLES - 1].at}. Adjacent
+        windows share 240 samples.
       </p>
-      <Range label="Window sample" value={index} max={399} set={pick} />
+      <Range label="Window sample" value={index} max={WINDOW_SAMPLES - 1} set={pick} />
       <Readout
         rows={[
           [
@@ -38,7 +48,7 @@ export function Feature({ s, slice, band }: { band: number } & Props) {
                 ? 'Zero padding'
                 : 'PCM ' + sample.index,
           ],
-          [s.trace.mic ? 'Float32 PCM' : 'PCM ÷ 32768', fmt(sample.pcm / 32768)],
+          [s.trace.mic ? 'Float32 PCM' : 'PCM ÷ 32768', fmt(sample.pcm / PCM_SCALE)],
           ['Captured mean', fmt(mean)],
           ['Subtract mean', fmt(sample.centered)],
           ['Pre-emphasis', fmt(sample.emphasized)],
@@ -52,7 +62,7 @@ export function Feature({ s, slice, band }: { band: number } & Props) {
       </p>
       <Range label="Filter tap" value={j} set={choose} max={weights.length - 1} />
       <b>
-        Fourier bin {k} · {k * 31.25} Hz
+        Fourier bin {k} · {(k * SAMPLE_RATE_HZ) / FFT_SIZE} Hz
       </b>
       <p>Sum windowed samples × exp(−2πi × {k} × sample index / 512).</p>
       <Readout
@@ -77,7 +87,7 @@ export function Feature({ s, slice, band }: { band: number } & Props) {
         rows={[
           ['Sum of products', fmt(energy)],
           ['ln(max(sum, 2⁻²³))', fmt(log)],
-          ['Captured log energy', fmt(s.trace.mel[s.feature * 80 + band])],
+          ['Captured log energy', fmt(s.trace.mel[s.feature * MEL_BANDS + band])],
         ]}
       />
     </details>
@@ -89,10 +99,12 @@ function Projection({ s, slice, query }: { query: number } & Props) {
     [i, set] = useState(0)
   const zap = !!slice.zapQueries
   const p = projection(s.trace, slice, query, channel)
-  const g = Math.floor(i / 64),
+  const g = Math.floor(i / QUANT_GROUP),
     group = p.groups[g],
     code = p.shifted[i] / 16
-  const max = Math.max(...p.x.subarray(g * 64, g * 64 + 64).map(Math.abs))
+  const max = Math.max(
+    ...p.x.subarray(g * QUANT_GROUP, g * QUANT_GROUP + QUANT_GROUP).map(Math.abs),
+  )
   const low = i & ~8,
     packed = ((p.shifted[low] / 16) & 15) | (p.shifted[low + 8] & 240)
   return (
@@ -158,23 +170,25 @@ export function Attention({ s }: { s: Selection }) {
   const weights = s.trace.attention.subarray(offset, offset + keys)
   const peak = weights.indexOf(Math.max(...weights)),
     key = Math.min(slot ?? peak, keys - 1)
-  const absolute = s.chunkIndex * 16 + key - 128
+  const absolute = s.chunkIndex * QUERY_ROWS + key - HISTORY_ROWS
   return (
     <>
       <div
         className="large-preview matrix mint"
         onClick={(e) => {
           const rect = e.currentTarget.getBoundingClientRect()
-          setQuery(clamp(Math.floor((16 * (e.clientY - rect.top)) / rect.height), 15))
+          setQuery(
+            clamp(Math.floor((QUERY_ROWS * (e.clientY - rect.top)) / rect.height), QUERY_ROWS - 1),
+          )
           setSlot(clamp(Math.floor((keys * (e.clientX - rect.left)) / rect.width), keys - 1))
         }}
       >
         <Preview id="attention" s={s} />
-        <i style={{ top: (query / 16) * 100 + '%' }} />
+        <i style={{ top: (query / QUERY_ROWS) * 100 + '%' }} />
         <i style={{ left: (key / keys) * 100 + '%', width: 100 / keys + '%' }} />
       </div>
       <b>Chunk {s.chunkIndex + 1} · layer 1 · head 0</b>
-      <Range label="Query" value={query} max={15} set={setQuery} />
+      <Range label="Query" value={query} max={QUERY_ROWS - 1} set={setQuery} />
       <Range label="Key" value={key} max={keys - 1} set={setSlot} />
       <div className="trace-result">
         <span>
@@ -182,7 +196,9 @@ export function Attention({ s }: { s: Selection }) {
             ? 'Window row ' + key + ' of ' + keys + ' (zero-based)'
             : absolute < 0
               ? 'Masked history'
-              : (key < 128 ? 'Cached' : 'New') + ' · ' + seconds(absolute * 0.02)}
+              : (key < HISTORY_ROWS ? 'Cached' : 'New') +
+                ' · ' +
+                seconds((absolute * 2) / MEL_FRAMES_PER_SECOND)}
         </span>
         <b>Weight {fmt(weights[key])}</b>
       </div>
@@ -218,13 +234,13 @@ function AttentionMath({
           {bounds ? (
             <>
               Zapformer recomputes a sliding window. Query {query} is row{' '}
-              {weights.length - 16 + query} of {weights.length}. It can attend to keys {bounds[0]}–
-              {bounds[1] - 1}. The score uses Q / √48 and a relative position term.
+              {weights.length - QUERY_ROWS + query} of {weights.length}. It can attend to keys{' '}
+              {bounds[0]}–{bounds[1] - 1}. The score uses Q / √48 and a relative position term.
             </>
           ) : (
             <>
-              {sum(slice.keys.subarray(0, 144))} of 128 history slots are masked. Keys 128–143
-              belong to this chunk.
+              {sum(slice.keys.subarray(0, models.en.maxKeys))} of 128 history slots are masked. Keys
+              128–143 belong to this chunk.
             </>
           )}
         </p>
@@ -351,7 +367,7 @@ function zapOperations(conv: number) {
     'Causal norm and clamp',
   ]
 }
-export function Encoder({ s, slice }: Props) {
+export function Encoder({ s, slice }: { s: Selection; slice: PassSlice }) {
   const [stack, setStack] = useState(0),
     [layer, setLayer] = useState(0),
     [half, setHalf] = useState(0)

@@ -1,15 +1,13 @@
+import type { TraceMode } from './traceFormat.ts'
+import { createTinyAsr } from '../tinyasr.ts'
+import { SAMPLE_RATE_HZ } from '../model.ts'
+import type { ExplorerLanguage } from './models.ts'
+export type { ExplorerLanguage } from './models.ts'
 // The session clock is part of the input. Preserve the exact calls made by
 // session_new, each push (including a short last packet), and finish.
-export const sampleLimit = 60 * 16000
+export const sampleLimit = 60 * SAMPLE_RATE_HZ
 export const detailLimit = 32 * 1024 * 1024
 export const drainLimit = 8 * 1024 * 1024
-
-type API = { memory: WebAssembly.Memory } & Record<
-  `tinyasr_${string}`,
-  (...args: number[]) => number
->
-
-export type ExplorerLanguage = 'en' | 'vi'
 
 // TinyASR supplies the offset after parsing the tensor directory. Both TZF
 // versions store the remaining pieces as length-prefixed UTF-8 strings.
@@ -36,64 +34,30 @@ export function runtime(
   detector: Uint8Array,
   language: ExplorerLanguage = 'en',
 ) {
-  let now = () => performance.now() / 1000
-  const api = new WebAssembly.Instance(new WebAssembly.Module(wasm), {
-    env: { now: () => now() },
-  }).exports as API
-  const memory = () => new Uint8Array(api.memory.buffer)
-  const put = (bytes: Uint8Array) => {
-    const ptr = api.tinyasr_alloc(bytes.length)
-    memory().set(bytes, ptr)
-    return ptr
-  }
-  const decoder = new TextDecoder()
-  const read = (p: number) => decoder.decode(memory().subarray(p, memory().indexOf(0, p)))
-  const err = api.tinyasr_alloc(512)
-  const a = put(model),
-    v = put(detector)
-  const m = api.tinyasr_load(a, model.length, v, detector.length, err, 512)
-  if (!m) throw Error(read(err))
-  api.tinyasr_dealloc(a, model.length)
-  api.tinyasr_dealloc(v, detector.length)
-  const lang = put(new TextEncoder().encode(language + '\0'))
-  const ptr = api.tinyasr_alloc(640 * 4)
-  function start(clock: () => number, mode: number, target = 0) {
-    now = clock
-    api.tinyasr_trace_reset?.(mode, target)
-    const session = api.tinyasr_session_new(m, lang, api.tinyasr_clock(), 4, 0, err, 512)
-    if (!session) throw Error(read(err))
+  const engine = createTinyAsr(wasm, model, detector, language)
+  const { trace, memory } = engine
+  function start(clock: () => number, mode: TraceMode, target = 0) {
+    trace?.tinyasr_trace_reset(mode, target)
+    const session = engine.start(clock)
     return {
-      free: () => api.tinyasr_session_free(session),
+      free: session.free,
       push(packet?: Float32Array) {
-        if (packet) new Float32Array(api.memory.buffer, ptr, 640).set(packet)
-        const events = read(
-          packet
-            ? api.tinyasr_session_push(session, ptr, packet.length)
-            : api.tinyasr_session_finish(session),
-        )
-        const n = api.tinyasr_trace_len?.() ?? 0
-        if (n < 0 || n * 4 > drainLimit) throw Error('Trace buffer overflow')
-        const batch = n
-          ? new Float32Array(api.memory.buffer, api.tinyasr_trace_ptr(), n).slice()
-          : new Float32Array()
-        api.tinyasr_trace_clear?.()
+        const events = session.push(packet)
+        const n = trace?.tinyasr_trace_len() ?? 0
+        if (n < 0 || n * Float32Array.BYTES_PER_ELEMENT > drainLimit)
+          throw Error('Trace buffer overflow')
+        const batch =
+          n && trace
+            ? new Float32Array(memory.buffer, trace.tinyasr_trace_ptr(), n).slice()
+            : new Float32Array()
+        trace?.tinyasr_trace_clear()
         return { events, batch }
       },
     }
   }
   // The uninstrumented binary is also used as the parity reference in tests.
-  const vocab = api.tinyasr_trace_vocab ? vocabulary(model, api.tinyasr_trace_vocab()) : []
+  const vocab = trace ? vocabulary(model, trace.tinyasr_trace_vocab()) : []
   return Object.assign(start, { vocab })
-}
-
-export function* records(batch: Float32Array) {
-  for (let i = 0; i < batch.length;) {
-    const tag = batch[i++],
-      n = batch[i++]
-    if (!Number.isInteger(n) || n < 0 || n + i > batch.length) throw Error('Bad trace record')
-    yield { tag, row: batch.subarray(i, i + n) }
-    i += n
-  }
 }
 
 export type Tape = {
@@ -105,7 +69,7 @@ export function* replay(
   start: ReturnType<typeof runtime>,
   tape: Tape,
   until: number,
-  mode: number,
+  mode: TraceMode,
   target: number,
 ) {
   let index = 0

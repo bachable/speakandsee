@@ -1,4 +1,9 @@
 import code from './capture.js?raw'
+import { PACKET_SAMPLES, SAMPLE_RATE_HZ } from './model'
+
+// Stop hardware immediately. A disconnected worklet may never acknowledge
+// flush, so finish once with the packets received before the deadline.
+const FLUSH_TIMEOUT_MS = 1000
 const workletURL = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }))
 export type Source = 'mic' | 'sample'
 
@@ -14,6 +19,15 @@ export async function connect(
   let stream: MediaStream | undefined, player: AudioBufferSourceNode | undefined
   let node: AudioWorkletNode | undefined
   let closed = false
+  let flushTimer: ReturnType<typeof setTimeout> | undefined
+  let finished = false
+  function finish() {
+    if (closed || finished) return
+    finished = true
+    clearTimeout(flushTimer)
+    node?.port.close()
+    send('end')
+  }
   function stopTracks() {
     stream?.getTracks().forEach((track) => {
       track.onended = null
@@ -26,6 +40,7 @@ export async function connect(
     stopTracks()
     if (closed) return
     closed = true
+    clearTimeout(flushTimer)
     if (player) player.onended = null
     node?.port.close()
     if (ctx.state !== 'closed') void ctx.close().catch(() => {})
@@ -35,8 +50,16 @@ export async function connect(
     await ctx.resume()
     await ctx.audioWorklet.addModule(workletURL)
     signal.throwIfAborted()
-    node = new AudioWorkletNode(ctx, 'capture', { channelCount: 1, channelCountMode: 'explicit' })
-    node.port.onmessage = (e) => send(e.data)
+    node = new AudioWorkletNode(ctx, 'capture', {
+      channelCount: 1,
+      channelCountMode: 'explicit',
+      processorOptions: { rate: SAMPLE_RATE_HZ, packetSamples: PACKET_SAMPLES },
+    })
+    node.port.onmessage = ({ data }) => {
+      if (closed || finished) return
+      if (data === 'end') finish()
+      else send(data)
+    }
     node.connect(ctx.destination) // processor emits silence, including for the microphone
     let input: AudioNode
     if (source === 'mic') {
@@ -57,6 +80,8 @@ export async function connect(
     input.connect(node)
     player?.start()
     return () => {
+      if (closed || finished || flushTimer !== undefined) return
+      flushTimer = setTimeout(finish, FLUSH_TIMEOUT_MS)
       input.disconnect()
       if (player) {
         player.onended = null
