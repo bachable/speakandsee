@@ -2,6 +2,8 @@
 
 A desktop speech recognition showcase for English, Swedish, Vietnamese and French, built with React and TypeScript. It uses the [TinyASR WebAssembly engine](https://github.com/dkaraush/tinyasr) with the [TelegramMessenger/TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) language packs and Silero voice activity detection.
 
+![Model Explorer showing the computation graph, attention weights, and audio timeline for “Stockholm”](docs/images/model-explorer.png)
+
 ## Run locally
 
 Use Node.js 22.18+ and curl. From this directory run
